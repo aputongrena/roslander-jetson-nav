@@ -84,31 +84,74 @@ def build_greet_sequence(pan_pulse, tilt_pulse,
                          tilt_min=220.0, tilt_max=590.0,
                          roll_neutral=500.0, gripper_neutral=500.0,
                          pan_id=1, tilt_id=4):
-    """基于当前盯人角度原地生成约 2.0s 的打招呼动作序列。
+    """基于当前盯人角度原地生成三段式「举手→高处挥手→收回」动作序列（约 2.60s）。
 
-    锁定当前底座 ID1(pan) 朝向不变，使用 ID5 腕部左右摇摆、ID10 夹爪开合
-    与 ID4 轻微点头（±35），所有数值严格钳制在合法安全区间内。
+    - 阶段 1 举手（0.60s）：保持 ID1=pan 对准人，抬大臂 ID2=610、伸小臂 ID3=220、
+      腕部 ID4=420、夹爪 ID10=280；
+    - 阶段 2 高处挥手（4 步 × 0.35s = 1.40s，2 个来回）：以当前 pan 为中心左右
+      摆动 ID1（clamp(pan-75) <-> clamp(pan+75)），配合 ID5（360 <-> 640）与
+      ID10（260 <-> 460）；
+    - 阶段 3 收回（0.60s）：平滑收回至盯人初始位（ID1=pan, ID2=765, ID3=15,
+      ID4=tilt, ID5=500, ID10=280）。
+
+    全部舵机值严格按分 ID 硬限位钳制，不含被锁禁的 ID 6。
     """
-    base_pan = clamp(float(pan_pulse), float(pan_min), float(pan_max))
-    base_tilt = clamp(float(tilt_pulse), float(tilt_min), float(tilt_max))
-    tilt_up = clamp(base_tilt + 35.0, float(tilt_min), float(tilt_max))
-    tilt_down = clamp(base_tilt - 35.0, float(tilt_min), float(tilt_max))
-    roll_lo, roll_hi = SERVO_HARD_LIMITS[5]
-    grip_lo, grip_hi = SERVO_HARD_LIMITS[10]
-    roll_home = clamp(float(roll_neutral), roll_lo, roll_hi)
-    grip_home = clamp(float(gripper_neutral), grip_lo, grip_hi)
-    roll_left = clamp(380.0, roll_lo, roll_hi)
-    roll_right = clamp(620.0, roll_lo, roll_hi)
-    grip_open = clamp(260.0, grip_lo, grip_hi)
-    grip_close = clamp(560.0, grip_lo, grip_hi)
+    pan_lo, pan_hi = max(float(pan_min), SERVO_HARD_LIMITS[1][0]), min(float(pan_max), SERVO_HARD_LIMITS[1][1])
+    sh_lo, sh_hi = SERVO_HARD_LIMITS[2]
+    el_lo, el_hi = SERVO_HARD_LIMITS[3]
+    ti_lo, ti_hi = max(float(tilt_min), SERVO_HARD_LIMITS[4][0]), min(float(tilt_max), SERVO_HARD_LIMITS[4][1])
+    ro_lo, ro_hi = SERVO_HARD_LIMITS[5]
+    gr_lo, gr_hi = SERVO_HARD_LIMITS[10]
+
+    base_pan = clamp(float(pan_pulse), pan_lo, pan_hi)
+    base_tilt = clamp(float(tilt_pulse), ti_lo, ti_hi)
+
+    pan_left = clamp(base_pan - 75.0, pan_lo, pan_hi)
+    pan_right = clamp(base_pan + 75.0, pan_lo, pan_hi)
+
+    raise_sh = clamp(610.0, sh_lo, sh_hi)
+    raise_el = clamp(220.0, el_lo, el_hi)
+    raise_tilt = clamp(420.0, ti_lo, ti_hi)
+
+    stow_sh = clamp(765.0, sh_lo, sh_hi)
+    stow_el = clamp(15.0, el_lo, el_hi)
+
+    roll_center = clamp(500.0 if roll_neutral is None else float(roll_neutral), ro_lo, ro_hi)
+    roll_left = clamp(360.0, ro_lo, ro_hi)
+    roll_right = clamp(640.0, ro_lo, ro_hi)
+
+    grip_open = clamp(280.0, gr_lo, gr_hi)
+    grip_wave_open = clamp(260.0, gr_lo, gr_hi)
+    grip_wave_close = clamp(460.0, gr_lo, gr_hi)
 
     return [
-        (0.35, ((pan_id, base_pan), (tilt_id, tilt_up), (5, roll_left), (10, grip_open))),
-        (0.35, ((pan_id, base_pan), (tilt_id, tilt_down), (5, roll_right), (10, grip_close))),
-        (0.35, ((pan_id, base_pan), (tilt_id, tilt_up), (5, roll_left), (10, grip_open))),
-        (0.35, ((pan_id, base_pan), (tilt_id, tilt_down), (5, roll_right), (10, grip_close))),
-        (0.30, ((pan_id, base_pan), (tilt_id, base_tilt), (5, roll_home), (10, grip_open))),
-        (0.30, ((pan_id, base_pan), (tilt_id, base_tilt), (5, roll_home), (10, grip_home))),
+        # 阶段 1：抬臂举手（0.60s）
+        (0.60, (
+            (pan_id, base_pan), (2, raise_sh), (3, raise_el),
+            (tilt_id, raise_tilt), (5, roll_center), (10, grip_open),
+        )),
+        # 阶段 2：高处挥手 2 个来回（4 × 0.35s = 1.40s）
+        (0.35, (
+            (pan_id, pan_left), (2, raise_sh), (3, raise_el),
+            (tilt_id, raise_tilt), (5, roll_left), (10, grip_wave_open),
+        )),
+        (0.35, (
+            (pan_id, pan_right), (2, raise_sh), (3, raise_el),
+            (tilt_id, raise_tilt), (5, roll_right), (10, grip_wave_close),
+        )),
+        (0.35, (
+            (pan_id, pan_left), (2, raise_sh), (3, raise_el),
+            (tilt_id, raise_tilt), (5, roll_left), (10, grip_wave_open),
+        )),
+        (0.35, (
+            (pan_id, pan_right), (2, raise_sh), (3, raise_el),
+            (tilt_id, raise_tilt), (5, roll_right), (10, grip_wave_close),
+        )),
+        # 阶段 3：优雅收回至对准人的盯人初始位（0.60s）
+        (0.60, (
+            (pan_id, base_pan), (2, stow_sh), (3, stow_el),
+            (tilt_id, base_tilt), (5, roll_center), (10, grip_open),
+        )),
     ]
 
 

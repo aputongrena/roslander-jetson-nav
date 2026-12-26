@@ -59,11 +59,11 @@ def test_auto_greet_after_1500ms_lock_and_10s_cooldown():
     sm.start_greet(11.5, seq)
     assert sm.state == "GREETING"
 
-    # Walk through all frames until GREETING completes (~2.0s).
+    # Walk through all frames until GREETING completes (~2.6s).
     sent = 0
     finished = False
     t = 11.5
-    while t <= 14.0 and not finished:
+    while t <= 15.0 and not finished:
         frame, fin = sm.step_greet(t)
         if frame is not None:
             sent += 1
@@ -104,47 +104,58 @@ def test_manual_greet_overrides_auto_flag_and_ignores_reentry():
     assert sm.should_trigger(5.5, centered=True) is False
 
 
-def test_build_greet_sequence_locks_current_pan_and_enforces_hard_limits():
+def test_build_greet_sequence_three_stage_and_hard_limits():
     ns = _load_greet_symbols()
     build_seq = ns["build_greet_sequence"]
     build_msg = ns["build_servo_msg"]
+    limits = ns["SERVO_HARD_LIMITS"]
 
     # Case 1: Person on the left (pan=680, tilt=450).
     seq = build_seq(680.0, 450.0)
+    assert len(seq) == 6
     total_dur = sum(d for d, _ in seq)
-    assert 1.8 <= total_dur <= 2.3
+    assert total_dur == pytest.approx(2.60, abs=0.05)
 
-    rolls = []
-    grips = []
-    tilts = []
+    frames = []
     for dur, pairs in seq:
         msg = build_msg(dur, pairs)
         kv = {s.present_id[1]: s.position[1] for s in msg.state}
         assert 6 not in kv
-        # ID 1 MUST stay locked at current tracking angle (680), never reset to 500!
-        assert kv[1] == 680
-        rolls.append(kv[5])
-        grips.append(kv[10])
-        tilts.append(kv[4])
+        for sid, val in kv.items():
+            lo, hi = limits[sid]
+            assert lo <= val <= hi
+        frames.append((dur, kv))
 
-    assert min(rolls) == 380 and max(rolls) == 620 and rolls[-1] == 500
-    assert min(grips) == 260 and max(grips) == 560 and grips[-1] == 500
-    assert min(tilts) == 415 and max(tilts) == 485 and tilts[-1] == 450
+    # Stage 1: Raise arm (~0.60s) aimed at current pan.
+    d1, f1 = frames[0]
+    assert d1 == pytest.approx(0.60)
+    assert f1 == {1: 680, 2: 610, 3: 220, 4: 420, 5: 500, 10: 280}
 
-    # Case 2: Extreme tilt near upper/lower limit must clamp strictly to [220, 590].
-    seq_hi = build_seq(250.0, 580.0)
-    for dur, pairs in seq_hi:
-        kv = {s.present_id[1]: s.position[1] for s in build_msg(dur, pairs).state}
-        assert kv[1] == 250
-        assert 220 <= kv[4] <= 590
-        assert 6 not in kv
+    # Stage 2: High wave (2 round trips = 4 x 0.35s) around pan=680 (+/-75).
+    wave_frames = frames[1:5]
+    assert all(d == pytest.approx(0.35) for d, _ in wave_frames)
+    assert [kv[1] for _, kv in wave_frames] == [605, 755, 605, 755]
+    assert [kv[5] for _, kv in wave_frames] == [360, 640, 360, 640]
+    assert [kv[10] for _, kv in wave_frames] == [260, 460, 260, 460]
+    assert all(kv[2] == 610 and kv[3] == 220 and kv[4] == 420 for _, kv in wave_frames)
 
-    seq_lo = build_seq(760.0, 230.0)
-    for dur, pairs in seq_lo:
-        kv = {s.present_id[1]: s.position[1] for s in build_msg(dur, pairs).state}
-        assert kv[1] == 760
-        assert 220 <= kv[4] <= 590
-        assert 6 not in kv
+    # Stage 3: Return smoothly to tracking pose (~0.60s).
+    d6, f6 = frames[5]
+    assert d6 == pytest.approx(0.60)
+    assert f6 == {1: 680, 2: 765, 3: 15, 4: 450, 5: 500, 10: 280}
+
+    # Case 2: Boundary pan/tilt near limits must clamp strictly inside hard limits.
+    seq_hi = build_seq(760.0, 595.0)
+    wave_hi = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_hi]
+    assert wave_hi[0][1] == 760
+    assert [kv[1] for kv in wave_hi[1:5]] == [685, 780, 685, 780]
+    assert wave_hi[5][4] == 590
+
+    seq_lo = build_seq(240.0, 210.0)
+    wave_lo = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_lo]
+    assert wave_lo[0][1] == 240
+    assert [kv[1] for kv in wave_lo[1:5]] == [220, 315, 220, 315]
+    assert wave_lo[5][4] == 220
 
 
 def test_debug_image_and_topic_contract_in_source():
