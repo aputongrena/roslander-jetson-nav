@@ -73,7 +73,7 @@ MODE_SPECS = {
         "topic": "/pixar_arm/debug_image",
         "mutex_group": MUTEX_GROUP_TRT,
         "min_mem_mb": MEM_MIN_MB,
-        "stop_grace_sec": 3.5,
+        "stop_grace_sec": 4.5,
         "match_tokens": ("pixar_arm_tracker_node.py", "pixar_arm_tracker.launch"),
         "log_name": "pixar_arm_fpv.log",
         "cmd": [

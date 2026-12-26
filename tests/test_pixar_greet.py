@@ -41,9 +41,9 @@ def _load_greet_symbols():
     return ns
 
 
-def test_auto_greet_after_1500ms_lock_and_10s_cooldown():
+def test_auto_greet_after_1500ms_lock_and_15s_cooldown():
     ns = _load_greet_symbols()
-    sm = ns["GreetStateMachine"](auto_greet=True, lock_sec=1.5, cooldown_sec=10.0)
+    sm = ns["GreetStateMachine"](auto_greet=True, lock_sec=1.5, cooldown_sec=15.0)
 
     # Not centered -> never triggers.
     assert sm.should_trigger(1.0, centered=False) is False
@@ -59,11 +59,11 @@ def test_auto_greet_after_1500ms_lock_and_10s_cooldown():
     sm.start_greet(11.5, seq)
     assert sm.state == "GREETING"
 
-    # Walk through all frames until GREETING completes (~2.6s).
+    # Walk through all frames until GREETING completes (3.60s + 0.15s settle).
     sent = 0
     finished = False
     t = 11.5
-    while t <= 15.0 and not finished:
+    while t <= 16.5 and not finished:
         frame, fin = sm.step_greet(t)
         if frame is not None:
             sent += 1
@@ -74,18 +74,50 @@ def test_auto_greet_after_1500ms_lock_and_10s_cooldown():
     assert finished is True
     assert sent == len(seq)
     assert sm.state == "TRACKING"
+    assert finish_t >= 11.5 + 3.60 + 0.15 - 1e-6
 
-    # Within 10s cooldown -> must NOT auto-trigger even if centered >= 1.5s.
-    assert sm.should_trigger(finish_t + 8.0, centered=True) is False
-    assert sm.should_trigger(finish_t + 9.9, centered=True) is False
+    # Within 15s cooldown -> must NOT auto-trigger even if centered >= 1.5s.
+    assert sm.should_trigger(finish_t + 12.0, centered=True) is False
+    assert sm.should_trigger(finish_t + 14.9, centered=True) is False
 
-    # After 10s cooldown AND >= 1.5s centered -> allowed again.
-    assert sm.should_trigger(finish_t + 10.0, centered=True) is True
+    # After 15s cooldown AND >= 1.5s centered -> allowed again.
+    assert sm.should_trigger(finish_t + 15.0, centered=True) is True
+
+
+def test_dynamic_greet_end_time_prevents_mid_return_truncation():
+    """Delayed frames must still give the final return frame its full duration + 0.15s."""
+    ns = _load_greet_symbols()
+    sm = ns["GreetStateMachine"](auto_greet=True, lock_sec=1.5, cooldown_sec=15.0, settle_margin_sec=0.15)
+    seq = ns["build_greet_sequence"](500.0, 440.0)
+    sm.start_greet(0.0, seq)
+
+    # Simulate 0.25s delay per step so the final frame launches later than ideal schedule.
+    t = 0.0
+    sent_times = []
+    while len(sent_times) < len(seq):
+        frame, fin = sm.step_greet(t)
+        assert fin is False
+        if frame is not None:
+            sent_times.append((t, frame[0]))
+            t += frame[0] + 0.25
+        else:
+            t += 0.05
+
+    last_start, last_dur = sent_times[-1]
+    # Immediately after launch, at +0.50s, and at +dur+0.10s, must still be in GREETING.
+    assert sm.step_greet(last_start + 0.50) == (None, False)
+    assert sm.step_greet(last_start + last_dur + 0.10) == (None, False)
+    assert sm.state == "GREETING"
+
+    # Only after last_start + last_dur + 0.15s may it finish and restore TRACKING.
+    frame, fin = sm.step_greet(last_start + last_dur + 0.16)
+    assert frame is None and fin is True
+    assert sm.state == "TRACKING"
 
 
 def test_manual_greet_overrides_auto_flag_and_ignores_reentry():
     ns = _load_greet_symbols()
-    sm = ns["GreetStateMachine"](auto_greet=False, lock_sec=1.5, cooldown_sec=10.0)
+    sm = ns["GreetStateMachine"](auto_greet=False, lock_sec=1.5, cooldown_sec=15.0)
 
     # auto_greet=False never triggers automatically.
     assert sm.should_trigger(0.0, centered=True) is False
@@ -104,67 +136,88 @@ def test_manual_greet_overrides_auto_flag_and_ignores_reentry():
     assert sm.should_trigger(5.5, centered=True) is False
 
 
-def test_build_greet_sequence_three_stage_and_hard_limits():
+def test_build_greet_sequence_matches_cockpit_preset_and_hard_limits():
     ns = _load_greet_symbols()
     build_seq = ns["build_greet_sequence"]
     build_msg = ns["build_servo_msg"]
     limits = ns["SERVO_HARD_LIMITS"]
 
-    # Case 1: Person on the left (pan=680, tilt=450).
-    seq = build_seq(680.0, 450.0)
-    assert len(seq) == 6
-    total_dur = sum(d for d, _ in seq)
-    assert total_dur == pytest.approx(2.60, abs=0.05)
+    # Case 1: Person centered at pan=500, tilt=440 -> matches cockpit manual wave verbatim,
+    # except final frame aligns with move_to_neutral() (ID2=750, ID3=15, ID4=tilt, ID5=500, ID10=500).
+    seq_c = build_seq(500.0, 440.0)
+    assert len(seq_c) == 6
+    assert sum(d for d, _ in seq_c) == pytest.approx(3.60, abs=0.05)
 
-    frames = []
-    for dur, pairs in seq:
+    frames_c = []
+    for dur, pairs in seq_c:
         msg = build_msg(dur, pairs)
         kv = {s.present_id[1]: s.position[1] for s in msg.state}
         assert 6 not in kv
         for sid, val in kv.items():
             lo, hi = limits[sid]
             assert lo <= val <= hi
-        frames.append((dur, kv))
+        frames_c.append((dur, kv))
 
-    # Stage 1: Raise arm (~0.60s) aimed at current pan.
-    d1, f1 = frames[0]
-    assert d1 == pytest.approx(0.60)
-    assert f1 == {1: 680, 2: 610, 3: 220, 4: 420, 5: 500, 10: 280}
+    assert frames_c[0][0] == pytest.approx(0.90)
+    assert frames_c[0][1] == {1: 500, 2: 750, 3: 15, 4: 490, 5: 500, 10: 260}
+    assert [kv[1] for _, kv in frames_c[1:5]] == [630, 370, 610, 390]
+    assert [kv[4] for _, kv in frames_c[1:5]] == [520, 470, 520, 470]
+    assert [kv[10] for _, kv in frames_c[1:5]] == [420, 260, 420, 260]
+    assert frames_c[5][0] == pytest.approx(0.90)
+    assert frames_c[5][1] == {1: 500, 2: 750, 3: 15, 4: 440, 5: 500, 10: 500}
 
-    # Stage 2: High wave (2 round trips = 4 x 0.35s) around pan=680 (+/-75).
-    wave_frames = frames[1:5]
-    assert all(d == pytest.approx(0.35) for d, _ in wave_frames)
-    assert [kv[1] for _, kv in wave_frames] == [605, 755, 605, 755]
-    assert [kv[5] for _, kv in wave_frames] == [360, 640, 360, 640]
-    assert [kv[10] for _, kv in wave_frames] == [260, 460, 260, 460]
-    assert all(kv[2] == 610 and kv[3] == 220 and kv[4] == 420 for _, kv in wave_frames)
+    # Case 2: Person on the left (pan=680, tilt=460) -> offset superimposed & clamped to [220, 780].
+    seq_l = build_seq(680.0, 460.0)
+    f_l = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_l]
+    assert f_l[0][1] == 680
+    assert [kv[1] for kv in f_l[1:5]] == [780, 550, 780, 570]
+    assert f_l[5] == {1: 680, 2: 750, 3: 15, 4: 460, 5: 500, 10: 500}
 
-    # Stage 3: Return smoothly to tracking pose (~0.60s).
-    d6, f6 = frames[5]
-    assert d6 == pytest.approx(0.60)
-    assert f6 == {1: 680, 2: 765, 3: 15, 4: 450, 5: 500, 10: 280}
-
-    # Case 2: Boundary pan/tilt near limits must clamp strictly inside hard limits.
-    seq_hi = build_seq(760.0, 595.0)
-    wave_hi = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_hi]
-    assert wave_hi[0][1] == 760
-    assert [kv[1] for kv in wave_hi[1:5]] == [685, 780, 685, 780]
-    assert wave_hi[5][4] == 590
-
-    seq_lo = build_seq(240.0, 210.0)
-    wave_lo = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_lo]
-    assert wave_lo[0][1] == 240
-    assert [kv[1] for kv in wave_lo[1:5]] == [220, 315, 220, 315]
-    assert wave_lo[5][4] == 220
+    # Case 3: Person on the right (pan=260, tilt=210) -> clamps ID1>=220 and ID4>=220.
+    seq_r = build_seq(260.0, 210.0)
+    f_r = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_r]
+    assert f_r[0][1] == 260
+    assert [kv[1] for kv in f_r[1:5]] == [390, 220, 370, 220]
+    assert f_r[5][4] == 220
 
 
-def test_debug_image_and_topic_contract_in_source():
+def test_run_loop_skips_yolo_inference_during_greeting_and_defaults():
+    import ast
     src = read_text("scripts", "pixar_arm_tracker_node.py")
     assert '"/pixar_arm/greet"' in src
     assert "from std_msgs.msg import Empty" in src
-    assert '"auto_greet"' not in src or "~auto_greet" in src
+    assert "~auto_greet" in src
+    assert '"~greet_cooldown_sec", 15.0' in src
     assert "GREETING!" in src
     assert "TRACKING" in src
+
+    # Verify AST structure: detector.infer() must only sit inside the `else:` branch of `if in_greet:`.
+    tree = ast.parse(src)
+    run_fn = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "run":
+            run_fn = node
+            break
+    assert run_fn is not None
+    found_guard = False
+    for node in ast.walk(run_fn):
+        if (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "in_greet"
+            and node.orelse
+        ):
+            in_if = ast.dump(ast.Module(body=node.body, type_ignores=[]))
+            in_else = ast.dump(ast.Module(body=node.orelse, type_ignores=[]))
+            if "infer" in in_else:
+                assert "infer" not in in_if
+                found_guard = True
+    assert found_guard is True
+
+
+def test_server_pixar_stop_grace_is_4500ms():
+    src = read_text("scripts", "fpv_cockpit_server.py")
+    assert '"stop_grace_sec": 4.5' in src
 
 
 def test_cockpit_routes_wave_to_greet_and_locks_manual_when_pixar_running():

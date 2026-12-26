@@ -82,19 +82,14 @@ STATE_GREETING = "GREETING"
 def build_greet_sequence(pan_pulse, tilt_pulse,
                          pan_min=220.0, pan_max=780.0,
                          tilt_min=220.0, tilt_max=590.0,
+                         shoulder_neutral=750.0, elbow_neutral=15.0,
                          roll_neutral=500.0, gripper_neutral=500.0,
                          pan_id=1, tilt_id=4):
-    """基于当前盯人角度原地生成三段式「举手→高处挥手→收回」动作序列（约 2.60s）。
+    """对齐 FPV 驾驶舱手动「挥手打招呼」的舒展关节角，生成原地挥手序列（总时长 3.60s）。
 
-    - 阶段 1 举手（0.60s）：保持 ID1=pan 对准人，抬大臂 ID2=610、伸小臂 ID3=220、
-      腕部 ID4=420、夹爪 ID10=280；
-    - 阶段 2 高处挥手（4 步 × 0.35s = 1.40s，2 个来回）：以当前 pan 为中心左右
-      摆动 ID1（clamp(pan-75) <-> clamp(pan+75)），配合 ID5（360 <-> 640）与
-      ID10（260 <-> 460）；
-    - 阶段 3 收回（0.60s）：平滑收回至盯人初始位（ID1=pan, ID2=765, ID3=15,
-      ID4=tilt, ID5=500, ID10=280）。
-
-    全部舵机值严格按分 ID 硬限位钳制，不含被锁禁的 ID 6。
+    仅将手动预设中 ID1 相对 500 的偏置（0, +130, -130, +110, -110, 0）叠加到当前
+    盯人 pan 上；阶段 3 收回姿态严格对齐 move_to_neutral()（默认 ID2=750, ID3=15,
+    ID4=tilt, ID5=500, ID10=500）。全部值严格走硬限位且绝不含 ID 6。
     """
     pan_lo, pan_hi = max(float(pan_min), SERVO_HARD_LIMITS[1][0]), min(float(pan_max), SERVO_HARD_LIMITS[1][1])
     sh_lo, sh_hi = SERVO_HARD_LIMITS[2]
@@ -106,51 +101,41 @@ def build_greet_sequence(pan_pulse, tilt_pulse,
     base_pan = clamp(float(pan_pulse), pan_lo, pan_hi)
     base_tilt = clamp(float(tilt_pulse), ti_lo, ti_hi)
 
-    pan_left = clamp(base_pan - 75.0, pan_lo, pan_hi)
-    pan_right = clamp(base_pan + 75.0, pan_lo, pan_hi)
+    sh_home = clamp(float(shoulder_neutral), sh_lo, sh_hi)
+    el_home = clamp(float(elbow_neutral), el_lo, el_hi)
+    ro_home = clamp(float(roll_neutral), ro_lo, ro_hi)
+    gr_home = clamp(float(gripper_neutral), gr_lo, gr_hi)
 
-    raise_sh = clamp(610.0, sh_lo, sh_hi)
-    raise_el = clamp(220.0, el_lo, el_hi)
-    raise_tilt = clamp(420.0, ti_lo, ti_hi)
+    wave_sh = clamp(750.0, sh_lo, sh_hi)
+    wave_el = clamp(15.0, el_lo, el_hi)
+    wave_ro = clamp(500.0, ro_lo, ro_hi)
 
-    stow_sh = clamp(765.0, sh_lo, sh_hi)
-    stow_el = clamp(15.0, el_lo, el_hi)
-
-    roll_center = clamp(500.0 if roll_neutral is None else float(roll_neutral), ro_lo, ro_hi)
-    roll_left = clamp(360.0, ro_lo, ro_hi)
-    roll_right = clamp(640.0, ro_lo, ro_hi)
-
-    grip_open = clamp(280.0, gr_lo, gr_hi)
-    grip_wave_open = clamp(260.0, gr_lo, gr_hi)
-    grip_wave_close = clamp(460.0, gr_lo, gr_hi)
-
+    # 严格对应 web/fpv_cockpit.html 手动「挥手打招呼」预设的舒展关节角与 ID1 偏置
     return [
-        # 阶段 1：抬臂举手（0.60s）
-        (0.60, (
-            (pan_id, base_pan), (2, raise_sh), (3, raise_el),
-            (tilt_id, raise_tilt), (5, roll_center), (10, grip_open),
+        (0.90, (
+            (pan_id, base_pan), (2, wave_sh), (3, wave_el),
+            (tilt_id, clamp(490.0, ti_lo, ti_hi)), (5, wave_ro), (10, clamp(260.0, gr_lo, gr_hi)),
         )),
-        # 阶段 2：高处挥手 2 个来回（4 × 0.35s = 1.40s）
-        (0.35, (
-            (pan_id, pan_left), (2, raise_sh), (3, raise_el),
-            (tilt_id, raise_tilt), (5, roll_left), (10, grip_wave_open),
+        (0.45, (
+            (pan_id, clamp(base_pan + 130.0, pan_lo, pan_hi)), (2, wave_sh), (3, wave_el),
+            (tilt_id, clamp(520.0, ti_lo, ti_hi)), (5, wave_ro), (10, clamp(420.0, gr_lo, gr_hi)),
         )),
-        (0.35, (
-            (pan_id, pan_right), (2, raise_sh), (3, raise_el),
-            (tilt_id, raise_tilt), (5, roll_right), (10, grip_wave_close),
+        (0.45, (
+            (pan_id, clamp(base_pan - 130.0, pan_lo, pan_hi)), (2, wave_sh), (3, wave_el),
+            (tilt_id, clamp(470.0, ti_lo, ti_hi)), (5, wave_ro), (10, clamp(260.0, gr_lo, gr_hi)),
         )),
-        (0.35, (
-            (pan_id, pan_left), (2, raise_sh), (3, raise_el),
-            (tilt_id, raise_tilt), (5, roll_left), (10, grip_wave_open),
+        (0.45, (
+            (pan_id, clamp(base_pan + 110.0, pan_lo, pan_hi)), (2, wave_sh), (3, wave_el),
+            (tilt_id, clamp(520.0, ti_lo, ti_hi)), (5, wave_ro), (10, clamp(420.0, gr_lo, gr_hi)),
         )),
-        (0.35, (
-            (pan_id, pan_right), (2, raise_sh), (3, raise_el),
-            (tilt_id, raise_tilt), (5, roll_right), (10, grip_wave_close),
+        (0.45, (
+            (pan_id, clamp(base_pan - 110.0, pan_lo, pan_hi)), (2, wave_sh), (3, wave_el),
+            (tilt_id, clamp(470.0, ti_lo, ti_hi)), (5, wave_ro), (10, clamp(260.0, gr_lo, gr_hi)),
         )),
-        # 阶段 3：优雅收回至对准人的盯人初始位（0.60s）
-        (0.60, (
-            (pan_id, base_pan), (2, stow_sh), (3, stow_el),
-            (tilt_id, base_tilt), (5, roll_center), (10, grip_open),
+        # 阶段 3：严格对齐 move_to_neutral()（ID2=750, ID3=15, ID4=tilt, ID5=500, ID10=500）
+        (0.90, (
+            (pan_id, base_pan), (2, sh_home), (3, el_home),
+            (tilt_id, base_tilt), (5, ro_home), (10, gr_home),
         )),
     ]
 
@@ -158,10 +143,12 @@ def build_greet_sequence(pan_pulse, tilt_pulse,
 class GreetStateMachine(object):
     """TRACKING <-> GREETING 纯状态机（无 ROS 依赖，便于离线单测）。"""
 
-    def __init__(self, auto_greet=True, lock_sec=1.5, cooldown_sec=10.0):
+    def __init__(self, auto_greet=True, lock_sec=1.5, cooldown_sec=15.0,
+                 settle_margin_sec=0.15):
         self.auto_greet = bool(auto_greet)
         self.lock_sec = float(lock_sec)
         self.cooldown_sec = float(cooldown_sec)
+        self.settle_margin_sec = max(0.0, float(settle_margin_sec))
         self.state = STATE_TRACKING
         self.centered_since = None
         self.last_greet_time = None
@@ -210,21 +197,29 @@ class GreetStateMachine(object):
         total_dur = 0.0
         for dur, _pairs in self.steps:
             total_dur += float(dur)
-        self.greet_end_time = now_f + total_dur
+        self.greet_end_time = now_f + total_dur + self.settle_margin_sec
         self.centered_since = None
         self.manual_pending = False
         self.last_greet_time = now_f
 
     def step_greet(self, now):
-        """推进 GREETING 动作帧；返回 (frame_or_none, finished_bool)。"""
+        """推进 GREETING 动作帧；返回 (frame_or_none, finished_bool)。
+
+        关键防截断：发出最后一帧时按【当前实际发出时刻】动态重算
+        greet_end_time = now + dur + settle_margin_sec，避免推理或调度抖动导致
+        收臂尚未落位就提前切回 TRACKING 被 PD 抢权打断。
+        """
         if self.state != STATE_GREETING:
             return None, False
         now_f = float(now)
         if self.step_idx < len(self.steps) and now_f >= self.next_step_time:
             dur, pairs = self.steps[self.step_idx]
+            dur_f = float(dur)
             self.step_idx += 1
-            self.next_step_time = now_f + float(dur)
-            return (float(dur), pairs), False
+            self.next_step_time = now_f + dur_f
+            if self.step_idx >= len(self.steps):
+                self.greet_end_time = now_f + dur_f + self.settle_margin_sec
+            return (dur_f, pairs), False
         if self.step_idx >= len(self.steps) and now_f >= self.greet_end_time:
             self.state = STATE_TRACKING
             self.steps = []
@@ -330,11 +325,11 @@ class PixarArmTracker(object):
             rospy.get_param("~return_neutral_on_loss", True))
         self.rate_hz = float(rospy.get_param("~rate", 15.0))
 
-        # 对着人打招呼状态机参数（默认自动触发 + 1.5s 锁定 + 10s 冷却）
+        # 对着人打招呼状态机参数（默认自动触发 + 1.5s 锁定 + 15.0s 冷却）
         self.greet_topic = rospy.get_param("~greet_topic", "/pixar_arm/greet")
         self.auto_greet = bool(rospy.get_param("~auto_greet", True))
         self.greet_lock_sec = float(rospy.get_param("~greet_lock_sec", 1.5))
-        self.greet_cooldown_sec = float(rospy.get_param("~greet_cooldown_sec", 10.0))
+        self.greet_cooldown_sec = float(rospy.get_param("~greet_cooldown_sec", 15.0))
         self.greet_lock = threading.Lock()
         self.greet_sm = GreetStateMachine(
             auto_greet=self.auto_greet,
@@ -556,6 +551,8 @@ class PixarArmTracker(object):
             pan_max=self.pan_max,
             tilt_min=self.tilt_min,
             tilt_max=self.tilt_max,
+            shoulder_neutral=self.shoulder_neutral,
+            elbow_neutral=self.elbow_neutral,
             roll_neutral=self.roll_neutral,
             gripper_neutral=self.gripper_neutral,
             pan_id=self.pan_id,
@@ -680,19 +677,19 @@ class PixarArmTracker(object):
                 bgr = None
 
             if bgr is not None:
-                sel = None
-                try:
-                    boxes, scores, classids = self.detector.infer(bgr)
-                    sel = self.select_target(boxes, scores, classids)
-                except Exception as exc:  # noqa: BLE001
-                    rospy.logwarn_throttle(5.0, "YOLOv5 推理异常: %s", str(exc))
-
                 if in_greet:
-                    # GREETING 期间暂停 PD 追踪输出，仅保留调试画面显示 GREETING!
-                    if sel is not None:
-                        self.last_detect_time = now
+                    # GREETING 期间跳过 YOLOv5 推理，仅转发带 GREETING! 角标的实时画面，避免拖慢挥手节奏
+                    sel = None
+                    self.last_detect_time = now
                     status = STATE_GREETING
                 else:
+                    sel = None
+                    try:
+                        boxes, scores, classids = self.detector.infer(bgr)
+                        sel = self.select_target(boxes, scores, classids)
+                    except Exception as exc:  # noqa: BLE001
+                        rospy.logwarn_throttle(5.0, "YOLOv5 推理异常: %s", str(exc))
+
                     h, w = bgr.shape[:2]
                     centered = self._is_target_centered(w, h, sel)
                     trigger_auto = False
