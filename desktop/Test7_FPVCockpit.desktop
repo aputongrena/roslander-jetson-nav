@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=7_FPV网页驾驶舱
+Name[zh_CN]=7_FPV网页驾驶舱
+Comment=Offline browser FPV cockpit for ROSLander via rosbridge and web_video_server
+Comment[zh_CN]=手机/电脑浏览器离线 FPV 网页驾驶舱（麦轮遥控 + 急停 + 机械臂动作）
+Exec=bash /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/run_fpv_cockpit.sh
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=web-browser
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true

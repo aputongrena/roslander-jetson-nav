@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=2_IMU闭环测试
+Name[zh_CN]=2_IMU闭环测试
+Comment=ROSLander IMU heading-hold straight test through /cmd_vel_raw
+Comment[zh_CN]=IMU 航向保持闭环直线测试：0.20 m/s，10 秒
+Exec=bash /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/run_test_heading_hold.sh
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=utilities-terminal
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true

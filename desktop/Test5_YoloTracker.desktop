@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=5_AI视觉3D追踪
+Name[zh_CN]=5_AI视觉3D追踪
+Comment=TensorRT YOLOv5n + depth camera 3D target tracking (person by default)
+Comment[zh_CN]=TensorRT YOLOv5n + 深度相机 3D 目标追踪（默认 person）
+Exec=bash /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/run_yolo_tracker.sh
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=utilities-terminal
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true

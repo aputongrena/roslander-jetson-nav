@@ -1,0 +1,70 @@
+<?xml version="1.0"?>
+<launch>
+  <!--
+    皮克斯台灯 3D 盯人互动（底盘全程静止，机械臂腕部相机闭环视觉伺服）。
+    依赖系统开机 bringup 已启动的 gemini_camera、ros_robot_controller；
+    本 launch 不会重复拉起相机或底盘驱动。
+  -->
+  <arg name="target_class" default="person"/>
+  <arg name="conf_thresh" default="0.45"/>
+  <arg name="rgb_topic" default="/gemini_camera/rgb/image_raw"/>
+  <arg name="debug_image_topic" default="/pixar_arm/debug_image"/>
+  <arg name="servo_topic" default="/ros_robot_controller/bus_servo/set_state"/>
+
+  <!-- 安全脉宽边界（基于实机 camera_up.d6a / horizontal.d6a / color_track_node.py 核实） -->
+  <arg name="pan_neutral" default="500"/>
+  <arg name="tilt_neutral" default="440"/>
+  <arg name="shoulder_neutral" default="750"/>
+  <arg name="elbow_neutral" default="15"/>
+  <arg name="roll_neutral" default="500"/>
+  <arg name="gripper_neutral" default="500"/>
+  <arg name="pan_min" default="220"/>
+  <arg name="pan_max" default="780"/>
+  <arg name="tilt_min" default="220"/>
+  <arg name="tilt_max" default="590"/>
+
+  <!-- 平滑带阻尼 PD 控制参数 -->
+  <arg name="pan_kp" default="0.055"/>
+  <arg name="pan_kd" default="0.015"/>
+  <arg name="tilt_kp" default="0.045"/>
+  <arg name="tilt_kd" default="0.012"/>
+  <arg name="deadzone_x_px" default="24.0"/>
+  <arg name="deadzone_y_px" default="20.0"/>
+  <arg name="max_step_pan" default="16.0"/>
+  <arg name="max_step_tilt" default="12.0"/>
+  <arg name="smooth_alpha" default="0.65"/>
+  <arg name="loss_timeout" default="3.0"/>
+  <arg name="return_neutral_on_loss" default="true"/>
+  <arg name="dry_run" default="false"/>
+
+  <node pkg="roslander_upgrade" type="pixar_arm_tracker_node.py"
+        name="pixar_arm_tracker" output="screen">
+    <param name="target_class" value="$(arg target_class)"/>
+    <param name="conf_thresh" value="$(arg conf_thresh)"/>
+    <param name="rgb_topic" value="$(arg rgb_topic)"/>
+    <param name="debug_image_topic" value="$(arg debug_image_topic)"/>
+    <param name="servo_topic" value="$(arg servo_topic)"/>
+    <param name="pan_neutral" value="$(arg pan_neutral)"/>
+    <param name="tilt_neutral" value="$(arg tilt_neutral)"/>
+    <param name="shoulder_neutral" value="$(arg shoulder_neutral)"/>
+    <param name="elbow_neutral" value="$(arg elbow_neutral)"/>
+    <param name="roll_neutral" value="$(arg roll_neutral)"/>
+    <param name="gripper_neutral" value="$(arg gripper_neutral)"/>
+    <param name="pan_min" value="$(arg pan_min)"/>
+    <param name="pan_max" value="$(arg pan_max)"/>
+    <param name="tilt_min" value="$(arg tilt_min)"/>
+    <param name="tilt_max" value="$(arg tilt_max)"/>
+    <param name="pan_kp" value="$(arg pan_kp)"/>
+    <param name="pan_kd" value="$(arg pan_kd)"/>
+    <param name="tilt_kp" value="$(arg tilt_kp)"/>
+    <param name="tilt_kd" value="$(arg tilt_kd)"/>
+    <param name="deadzone_x_px" value="$(arg deadzone_x_px)"/>
+    <param name="deadzone_y_px" value="$(arg deadzone_y_px)"/>
+    <param name="max_step_pan" value="$(arg max_step_pan)"/>
+    <param name="max_step_tilt" value="$(arg max_step_tilt)"/>
+    <param name="smooth_alpha" value="$(arg smooth_alpha)"/>
+    <param name="loss_timeout" value="$(arg loss_timeout)"/>
+    <param name="return_neutral_on_loss" value="$(arg return_neutral_on_loss)"/>
+    <param name="dry_run" value="$(arg dry_run)"/>
+  </node>
+</launch>

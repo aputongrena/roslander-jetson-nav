@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=0_查看电量
+Name[zh_CN]=0_查看电量
+Comment=Read-only viewer for ROSLander battery voltage (refreshes every 2 s)
+Comment[zh_CN]=只读查看电池电压与 3S 电量估算，每 2 秒刷新，Ctrl+C 或回车退出
+Exec=/usr/bin/python2 /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/show_battery.py
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=utilities-system-monitor
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true

@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<launch>
+  <!--
+    Independent mecanum navigation wrapper. It does not edit the original
+    navigation package. The original navigation.launch is included first with
+    drive_type explicitly forced to omni.
+
+    Original move_base.launch load order:
+      costmap_common -> local/global costmap -> move_base -> global planner
+      -> teb yaml -> explicit omni <param> block.
+    These overlay rosparam tags are parsed after the included launch, so the
+    same fully-qualified parameter names win. All launch parameters are uploaded
+    to the parameter server before move_base starts its planner.
+
+    robot_name / master_name default to "/" to match the original desktop
+    Navigation entry (which launches navigation.launch with robot_name:=/
+    master_name:=/), so topics stay at the root namespace (/scan, /cmd_vel, ...).
+  -->
+  <arg name="map"         default=""/>
+  <arg name="app"         default="false"/>
+  <arg name="sim"         default="false"/>
+  <arg name="robot_name"  default="/"/>
+  <arg name="master_name" default="/"/>
+
+  <include file="$(find navigation)/launch/navigation.launch">
+    <arg name="map"         value="$(arg map)"/>
+    <arg name="app"         value="$(arg app)"/>
+    <arg name="sim"         value="$(arg sim)"/>
+    <arg name="robot_name"  value="$(arg robot_name)"/>
+    <arg name="master_name" value="$(arg master_name)"/>
+    <arg name="drive_type"  value="omni"/>
+  </include>
+
+  <rosparam ns="move_base" command="load"
+            file="$(find roslander_upgrade)/config/mecanum_teb_params.yaml"/>
+  <rosparam ns="move_base" command="load"
+            file="$(find roslander_upgrade)/config/mecanum_costmap_params.yaml"/>
+</launch>

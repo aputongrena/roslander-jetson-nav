@@ -1,0 +1,52 @@
+<?xml version="1.0"?>
+<launch>
+  <!--
+    One-click YOLOv5n + depth 3D tracking.
+
+    The TensorRT inference bottom layer is reused directly from the original
+    example package (example/scripts/yolov5_detect/yolov5_trt_7_0.py), imported
+    by yolo_depth_tracker_node.py. The original yolov5_node.py is intentionally
+    not launched here because it requires a manual /yolov5/start service call and
+    sits in a sub-directory that roslaunch cannot resolve as a bare type=; the
+    direct import is the more stable reuse path (see node docstring).
+
+    Depth camera: the Orbbec gemini_camera is already started by the system
+    bringup (start_app_node.service), so this launch does NOT start it again to
+    avoid a device conflict.
+  -->
+
+  <arg name="target_class"       default="person"/>
+  <arg name="target_distance"    default="0.85"/>
+  <arg name="conf_thresh"        default="0.5"/>
+  <arg name="max_forward"        default="0.22"/>
+  <arg name="max_backward"       default="0.15"/>
+  <arg name="max_angular"        default="0.6"/>
+  <arg name="lat_kp"             default="0.0018"/>
+  <arg name="lat_kd"             default="0.0006"/>
+  <arg name="lat_deadzone_px"    default="20.0"/>
+  <arg name="scan_block_distance" default="0.35"/>
+  <arg name="loss_timeout"       default="0.8"/>
+  <arg name="rgb_topic"          default="/gemini_camera/rgb/image_raw"/>
+  <arg name="depth_topic"        default="/gemini_camera/depth/image_raw"/>
+  <arg name="scan_topic"         default="/scan"/>
+  <arg name="cmd_vel_topic"      default="/cmd_vel"/>
+
+  <node pkg="roslander_upgrade" type="yolo_depth_tracker_node.py"
+        name="yolo_depth_tracker" output="screen">
+    <param name="target_class"      value="$(arg target_class)"/>
+    <param name="target_distance"   value="$(arg target_distance)"/>
+    <param name="conf_thresh"       value="$(arg conf_thresh)"/>
+    <param name="max_forward"       value="$(arg max_forward)"/>
+    <param name="max_backward"      value="$(arg max_backward)"/>
+    <param name="max_angular"       value="$(arg max_angular)"/>
+    <param name="lat_kp"            value="$(arg lat_kp)"/>
+    <param name="lat_kd"            value="$(arg lat_kd)"/>
+    <param name="lat_deadzone_px"   value="$(arg lat_deadzone_px)"/>
+    <param name="scan_block_distance" value="$(arg scan_block_distance)"/>
+    <param name="loss_timeout"      value="$(arg loss_timeout)"/>
+    <param name="rgb_topic"         value="$(arg rgb_topic)"/>
+    <param name="depth_topic"       value="$(arg depth_topic)"/>
+    <param name="scan_topic"        value="$(arg scan_topic)"/>
+    <param name="cmd_vel_topic"     value="$(arg cmd_vel_topic)"/>
+  </node>
+</launch>

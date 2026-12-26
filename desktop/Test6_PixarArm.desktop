@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=6_皮克斯台灯追人
+Name[zh_CN]=6_皮克斯台灯追人
+Comment=Pixar lamp style 3D person tracking using the arm wrist camera (chassis locked)
+Comment[zh_CN]=机械臂 3D 盯人互动（底盘锁零静止，平滑 PD 追踪并发布调试画面）
+Exec=bash /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/run_pixar_arm.sh
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=camera-web
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true

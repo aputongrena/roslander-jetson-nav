@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=4_升级全向导航
+Name[zh_CN]=4_升级全向导航
+Comment=Mecanum omni navigation (drive_type:=omni + tuned TEB/costmap) with original RViz
+Comment[zh_CN]=麦轮全向自主导航（drive_type:=omni + 优化 TEB/costmap）+ 原厂 RViz
+Exec=bash /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/run_omni_navigation.sh
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=utilities-terminal
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true

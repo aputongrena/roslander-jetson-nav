@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=1_原厂直线测试
+Name[zh_CN]=1_原厂直线测试
+Comment=ROSLander factory open-loop straight test, 0.20 m/s for 10 s
+Comment[zh_CN]=原厂开环直线测试：0.20 m/s，10 秒
+Exec=bash /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/run_test_open_loop.sh
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=utilities-terminal
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true

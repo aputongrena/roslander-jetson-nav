@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=3_防撞抗扰动演示
+Name[zh_CN]=3_防撞抗扰动演示
+Comment=IMU heading-hold straight test with lidar obstacle emergency stop (0.22 m/s, 20 s)
+Comment[zh_CN]=IMU 航向闭环 + 激光前方急停演示：0.22 m/s，20 秒，障碍自动刹停
+Exec=bash /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/run_test_smart_demo.sh
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=utilities-terminal
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true
