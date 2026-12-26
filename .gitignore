@@ -1,0 +1,33 @@
+# --- Python / ROS build artifacts ---
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+build/
+devel/
+logs/
+
+# --- Runtime logs & local captures ---
+*.log
+*.bak.html
+*.v1.bak.html
+fpv_cockpit_capture*
+
+# --- Model weights (never commit binaries/engines) ---
+*.pt
+*.pth
+*.onnx
+*.engine
+*.so
+
+# --- Secrets & local configuration ---
+.env
+*.pem
+*.key
+wifi_conf.py
+
+# --- Editor / OS noise ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

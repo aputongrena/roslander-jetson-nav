@@ -1,0 +1,23 @@
+# Phase-1 mecanum/omni TEB override for roslander_upgrade.
+# Fully qualified path when loaded under the move_base node namespace:
+#   /move_base/TebLocalPlannerROS/...
+TebLocalPlannerROS:
+  # Enable lateral motion. The original differential-drive file uses 0.0.
+  max_vel_x: 0.30
+  max_vel_y: 0.20
+  acc_lim_y: 0.3
+
+  # TEB goal tolerances requested for phase-1 field testing.
+  xy_goal_tolerance: 0.10
+  yaw_goal_tolerance: 0.15
+
+  # Local obstacle separation for the compact mecanum footprint.
+  min_obstacle_dist: 0.15
+
+  # Enable lateral velocity/acceleration optimization terms.
+  weight_max_vel_y: 1.0
+  weight_acc_lim_y: 1.0
+
+  # For omnidirectional mecanum platforms the non-holonomic equality
+  # constraint must be relaxed; the original differential value is 1000.
+  weight_kinematics_nh: 1.0

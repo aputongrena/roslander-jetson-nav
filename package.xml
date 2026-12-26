@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>roslander_upgrade</name>
+  <version>0.2.0</version>
+  <description>Independent ROSLander real-robot upgrade: IMU heading hold, lidar obstacle stop, mecanum omni navigation, TensorRT tracking, Pixar arm interaction, read-only self-check, and offline FPV web cockpit v2.0.</description>
+
+  <maintainer email="aputongrena@users.noreply.github.com">roslander-jetson-nav maintainers</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <depend>rospy</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+</package>

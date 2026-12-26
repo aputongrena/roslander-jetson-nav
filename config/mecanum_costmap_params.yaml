@@ -1,0 +1,7 @@
+# Phase-1 mecanum local costmap override for roslander_upgrade.
+# Fully qualified path when loaded under the move_base node namespace:
+#   /move_base/local_costmap/...
+local_costmap:
+  inflation_layer:
+    enabled: true
+    inflation_radius: 0.18
