@@ -10,7 +10,7 @@
 ![Platform Jetson Nano](https://img.shields.io/badge/Platform-Jetson_Nano_(4GB)-76B900?logo=nvidia&logoColor=white)
 ![ROS Melodic](https://img.shields.io/badge/ROS-Melodic_(Ubuntu_18.04)-22314E?logo=ros&logoColor=white)
 ![Python 2.7 / 3.6](https://img.shields.io/badge/Python-2.7_%7C_3.6-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-24_passed_(offline)-2EA043)
+![Tests](https://img.shields.io/badge/pytest-28_passed_(offline)-2EA043)
 ![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 </div>
@@ -162,7 +162,7 @@ flowchart LR
 python -m pytest -v tests/
 ```
 
-共 **24 项**离线测试（通过 AST 提取真实算法逻辑，耗时 `< 0.5 s`），覆盖 `±π` 雷达扇区过滤、PD 航向保持与防撞滞回、舵机协议与 ID 6 拦截、`hardware_self_check.py` 纯只读 AST 断言、以及 `fpv_cockpit.html` 零外链 / ES5 兼容校验。每次 push/PR 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 自动执行。
+共 **28 项**离线测试（通过 AST 提取真实算法逻辑，耗时 `< 0.5 s`），覆盖 `±π` 雷达扇区过滤、PD 航向保持与防撞滞回、`/scan` 超时 Fail-Safe 与丢目标即停、舵机协议与 ID 6 底层拦截、`hardware_self_check.py` 纯只读 AST 断言、以及 `fpv_cockpit.html` 零外链 / ES5 兼容校验。每次 push/PR 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 自动执行。
 
 ### 2. 实机部署指南（仅操作 `custom_ws`）
 

@@ -71,6 +71,10 @@ class HeadingHoldNode(object):
         self.resume_distance = float(rospy.get_param("~resume_distance", 0.48))
         self.front_angle_deg = float(rospy.get_param("~front_angle_deg", 30.0))
         self.scan_topic = rospy.get_param("~scan_topic", "/scan")
+        self.scan_timeout = float(rospy.get_param("~scan_timeout", 0.5))
+        self.watchdog_zero_rounds = int(
+            rospy.get_param("~watchdog_zero_rounds", 3)
+        )
 
         self.yaw = None
         self.yaw_rate = 0.0
@@ -81,6 +85,7 @@ class HeadingHoldNode(object):
         self.zero_timeout_sent = False
 
         self.front_distance = None
+        self.last_scan_time = None
         self.obstacle_stopped = False
         self.no_scan_warned = False
 
@@ -152,7 +157,8 @@ class HeadingHoldNode(object):
         self.yaw_rate = msg.angular_velocity.z
 
     def scan_callback(self, msg):
-        """Compute the median of the nearest valid front-sector ranges."""
+        """记录激光帧到达时间并计算前向扇区（±pi）最近有效障碍中位数。"""
+        self.last_scan_time = rospy.Time.now()
         try:
             self.front_distance = self._front_distance(msg)
         except Exception:
@@ -184,21 +190,36 @@ class HeadingHoldNode(object):
             return nearest[n // 2]
         return 0.5 * (nearest[n // 2 - 1] + nearest[n // 2])
 
-    def _front_is_blocking(self):
-        """Return True when the front sector is still within the stop band."""
-        if self.front_distance is None:
-            if not self.no_scan_warned:
-                self.no_scan_warned = True
-                rospy.logwarn(
-                    "Obstacle stop enabled but no valid front scan data yet; "
-                    "allowing motion until a range is observed."
-                )
+    def _scan_is_fresh(self):
+        """判断 /scan 是否在超时窗口内收到新帧（Fail-Safe 依据）。"""
+        if self.last_scan_time is None:
             return False
+        age = (rospy.Time.now() - self.last_scan_time).to_sec()
+        return age <= self.scan_timeout
+
+    def _front_is_blocking(self):
+        """当 /scan 缺失、超时、无有效回波或距离小于阈值时安全拦停（Fail-Safe）。"""
+        if not self._scan_is_fresh():
+            rospy.logwarn_throttle(
+                1.0,
+                "Obstacle stop Fail-Safe: /scan missing or stale (> %.2fs); blocking forward motion.",
+                self.scan_timeout,
+            )
+            return True
+        if self.front_distance is None:
+            rospy.logwarn_throttle(
+                1.0,
+                "Obstacle stop Fail-Safe: no valid front /scan readings (all NaN/inf/out-of-range); blocking forward motion.",
+            )
+            return True
         return self.front_distance < self.stop_distance
 
     def _front_is_clear(self):
+        """仅在 /scan 新鲜有效且距离大于恢复阈值时才允许恢复前进。"""
+        if not self._scan_is_fresh():
+            return False
         if self.front_distance is None:
-            return True
+            return False
         return self.front_distance > self.resume_distance
 
     def cmd_callback(self, msg):
@@ -223,15 +244,20 @@ class HeadingHoldNode(object):
         driver_commanding_rotation = abs(wz_in) >= self.turn_release_threshold
         forward_requested = vx > self.move_threshold
 
-        # --- Obstacle emergency stop (icon 3) ---
+        # --- Obstacle emergency stop (icon 3, Fail-Safe) ---
         if self.enable_obstacle_stop and forward_requested:
             if self._front_is_blocking():
                 self.obstacle_stopped = True
                 self.locked = False
+                front_txt = (
+                    "%.3f m" % self.front_distance
+                    if self.front_distance is not None
+                    else "invalid/stale"
+                )
                 rospy.logwarn_throttle(
                     1.0,
-                    "Obstacle stop: front=%.3f m < stop=%.3f m; forcing zero Twist.",
-                    self.front_distance,
+                    "Obstacle stop: front=%s (stop=%.3f m); forcing zero Twist.",
+                    front_txt,
                     self.stop_distance,
                 )
                 self.pub.publish(Twist())
@@ -291,12 +317,15 @@ class HeadingHoldNode(object):
         elapsed = (rospy.Time.now() - self.last_cmd_time).to_sec()
         if elapsed > self.cmd_timeout:
             self.locked = False
-            self.obstacle_stopped = False
             self.zero_timeout_sent = True
-            self.pub.publish(Twist())
+            rounds = max(1, int(getattr(self, "watchdog_zero_rounds", 3)))
+            zero = Twist()
+            for _ in range(rounds):
+                self.pub.publish(zero)
             rospy.logwarn(
-                "No velocity input for %.2fs; publishing one zero Twist.",
+                "No velocity input for %.2fs; publishing %d zero Twist frame(s).",
                 elapsed,
+                rounds,
             )
 
 

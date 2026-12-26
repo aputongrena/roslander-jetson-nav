@@ -16,12 +16,12 @@
 | :---: | :--- | :--- | :--- | :---: |
 | **0** | 电池电压查看 | `scripts/show_battery.py`、`desktop/Battery_Status.desktop` | 纯只读（`/ros_robot_controller/battery`） | **P2** |
 | **1** | 原厂开环直线测试 | `scripts/straight_test.py`、`scripts/run_test_open_loop.sh`、`desktop/Test1_OpenLoop.desktop` | 底盘 `/cmd_vel`（硬限幅 `0.25 m/s`） | **P1** |
-| **2** | IMU 航向保持闭环 | `scripts/heading_hold_node.py`、`launch/heading_hold.launch`、`scripts/run_test_heading_hold.sh`、`desktop/Test2_HeadingHold.desktop` | 底盘 `/cmd_vel_raw → /cmd_vel` | **P0** |
-| **3** | 防撞抗扰动演示 | `scripts/heading_hold_node.py`（`enable_obstacle_stop=true`）、`scripts/run_test_smart_demo.sh`、`desktop/Test3_SmartDemo.desktop` | 底盘 + `/scan` 前向急停 | **P0** |
+| **2** | IMU 航向保持闭环 | `scripts/heading_hold_node.py`、`launch/heading_hold.launch`、`scripts/run_test_heading_hold.sh`、`desktop/Test2_HeadingHold.desktop` | 底盘 `/cmd_vel_raw → /cmd_vel` | **P0**（已修复） |
+| **3** | 防撞抗扰动演示 | `scripts/heading_hold_node.py`（`enable_obstacle_stop=true`）、`scripts/run_test_smart_demo.sh`、`desktop/Test3_SmartDemo.desktop` | 底盘 + `/scan` 前向急停 | **P0**（已修复） |
 | **4** | 麦轮全向自主导航 | `launch/mecanum_navigation.launch`、`config/mecanum_teb_params.yaml`、`config/mecanum_costmap_params.yaml`、`scripts/run_omni_navigation.sh`、`desktop/Test4_OmniNavigation.desktop` | `move_base` 全向导航 + RViz | **P1** |
-| **5** | TensorRT YOLOv5n + 深度 3D 追踪 | `scripts/yolo_depth_tracker_node.py`、`launch/yolo_depth_tracker.launch`、`scripts/run_yolo_tracker.sh`、`desktop/Test5_YoloTracker.desktop` | 底盘 `/cmd_vel` + TensorRT 推理 | **P0** |
-| **6** | 皮克斯台灯 3D 盯人互动 | `scripts/pixar_arm_tracker_node.py`、`launch/pixar_arm_tracker.launch`、`scripts/run_pixar_arm.sh`、`desktop/Test6_PixarArm.desktop` | 机械臂总线舵机（底盘锁零） | **P0** |
-| **7** | 离线 FPV 网页驾驶舱（8889） | `web/fpv_cockpit.html`（v1 基线）、`scripts/run_fpv_cockpit.sh`、`scripts/autostart_fpv_cockpit.sh`、`desktop/Test7_FPVCockpit.desktop` | WebSocket `9090` 遥控底盘 + 舵机 | **P0**（**已在 v2.0 修复**） |
+| **5** | TensorRT YOLOv5n + 深度 3D 追踪 | `scripts/yolo_depth_tracker_node.py`、`launch/yolo_depth_tracker.launch`、`scripts/run_yolo_tracker.sh`、`desktop/Test5_YoloTracker.desktop` | 底盘 `/cmd_vel` + TensorRT 推理 | **P0**（已修复） |
+| **6** | 皮克斯台灯 3D 盯人互动 | `scripts/pixar_arm_tracker_node.py`、`launch/pixar_arm_tracker.launch`、`scripts/run_pixar_arm.sh`、`desktop/Test6_PixarArm.desktop` | 机械臂总线舵机（底盘锁零） | **P0**（已修复） |
+| **7** | 离线 FPV 网页驾驶舱（8889） | `web/fpv_cockpit.html`（v2.0）、`scripts/run_fpv_cockpit.sh`、`scripts/autostart_fpv_cockpit.sh`、`desktop/Test7_FPVCockpit.desktop` | WebSocket `9090` 遥控底盘 + 舵机 | **P0**（已在 v2.0 修复） |
 | 支撑 | 构建与息屏辅助 | `CMakeLists.txt`、`package.xml`、`scripts/autostart_dpms_120s.sh` | 无直接控制 | **P2** |
 | **新增** | **一键只读硬件自检** | `scripts/hardware_self_check.py`、`desktop/Hardware_SelfCheck.desktop` | 纯只读体检（零 Publisher） | **PASS** |
 
@@ -57,19 +57,19 @@
   1. 若 `/scan` 从未到达或前向扇区全为 `NaN/inf`，`front_distance` 为 `None`，`_front_is_blocking()` 直接返回 `False` 并放行前进，`_front_is_clear()` 返回 `True`。
   2. 未记录 `last_scan_time`——若激光雷达在 `0.22 m/s` 行进途中掉线，节点会永远沿用上一次“安全距离”缓存。
   3. `watchdog_callback()` 仅发**一次**零速 `Twist` 即置位 `zero_timeout_sent=True`，单次消息丢失无法补发，且会重置 `obstacle_stopped = False`。
-- **修复建议**：增加 `last_scan_time`（超过 `0.5 s` 视为过期并强制停车 Fail-Closed）；区分“确认空旷”与“传感器失联”；看门狗连续补发 3 轮零速；可选新增高优先级 `/estop` (`std_msgs/Bool`) 订阅。
+- **修复状态**：**✅ 已修复（2026-12-26，本地 + 实机同步）**——新增 `last_scan_time` 与 `scan_timeout=0.5 s` 校验，`_front_is_blocking()` 在 `/scan` 缺失、超时或无有效前向点时改为 Fail-Safe（安全拦停而非放行），`_front_is_clear()` 同步要求 `/scan` 新鲜有效；`watchdog_callback()` 超时时连续发送 `3` 帧零速 `Twist` 刹车并保留 `obstacle_stopped` 锁存；已补充离线 `pytest` 单测回归。
 
 #### `P0-03`：`scripts/yolo_depth_tracker_node.py` 目标短暂丢失仍延续速度，且缺少 `/scan` 新鲜度校验
 - **位置**：`scripts/yolo_depth_tracker_node.py`（`_compute_control()` 与 `run()` 中 `lost-hold` 分支）
 - **风险**：
   1. 目标丢失 `< loss_timeout (0.8 s)` 期间，节点反复重发 `self.last_twist`，若之前正在前冲则会盲跑最多 `0.8 s`。
   2. `_compute_control()` 仅在 `self.front_distance is not None` 时才拦停前进；雷达断流或未就绪时防撞保护静默旁路。
-- **修复建议**：`lost-hold` 阶段仅保留转向或立即将 `linear.x` 归零；为 `self.front_distance` 增加 `scan_timeout=0.5 s` 校验，超时即禁止 `linear.x > 0`。
+- **修复状态**：**✅ 已修复（2026-12-26，本地 + 实机同步）**——移除 `lost-hold` 惯性续发旧速度分支，目标丢失或未收到新帧时立即输出零速停车；新增 `last_scan_time` / `scan_timeout=0.5 s` 与 `_is_scan_blocking()`，`/scan` 缺失、超时、前向无有效点或近距有障碍时均禁止前进；已补充离线 `pytest` 单测回归。
 
 #### `P0-04`：`scripts/pixar_arm_tracker_node.py` 的 `build_servo_msg()` 未在底层拦截 ID 6 与分 ID 硬限位
 - **位置**：`scripts/pixar_arm_tracker_node.py`（`build_servo_msg()` 函数）
 - **风险**：虽然当前调用路径（`move_to_neutral()` / `update_tracking()`）本身传参安全，但底层 `build_servo_msg()` 仅做通用 `[0, 1000]` 钳制。若后续通过 `roslaunch` 误传 `pan_id:=6` 或 `pan_min:=0`，函数不会拒绝发令。
-- **修复建议**：在 `build_servo_msg()` 内部加入 `ALLOWED_LIMITS = {1:(220,780), 2:(600,820), 3:(0,250), 4:(220,590), 5:(300,700), 10:(200,700)}` 与 `BLOCKED_IDS = {6}`，遇到非法 ID 抛出 `ValueError` 或丢弃并告警。
+- **修复状态**：**✅ 已修复（2026-12-26，本地 + 实机同步）**——新增 `SERVO_HARD_LIMITS`（`1:[220,780], 2:[600,820], 3:[0,250], 4:[220,590], 5:[300,700], 10:[200,700]`）与 `BLOCKED_SERVO_IDS = frozenset((6,))`，在 `build_servo_msg()` 底层强制丢弃 ID 6 及未授权 ID 并按分 ID 硬限位钳制；`send_servo_positions()` 拦截后若列表为空则不发布；`__init__()` 同步校验 `pan_id/tilt_id` 与参数上下界；已补充离线 `pytest` 单测回归。
 
 ---
 
@@ -150,18 +150,17 @@
 | **3** | 肘部 (Elbow) | `[0, 250]` | home `15` | `[0, 250]` ✅ | `[0, 250]` ✅ | `[0, 250]` ✅ |
 | **4** | 腕部俯仰 (Tilt) | `[220, 590]` | init `150` / look-up `440` | `[220, 590]` ✅ | `[150, 590]` ⚠️ | **`[220, 590]` ✅** |
 | **5** | 腕部旋转 (Roll) | `[300, 700]` | home `500` | `[300, 700]` ✅ | `[300, 700]` ✅ | `[300, 700]` ✅ |
-| **6** | **未映射禁用** | **严禁发令** | — | 调用侧未发（底层待加固） | 过滤未发 | **显式黑名单拦截 ✅** |
+| **6** | **未映射禁用** | **严禁发令** | — | **底层黑名单拦截 ✅** | 过滤未发 | **显式黑名单拦截 ✅** |
 | **10** | 夹爪 (Gripper) | `[200, 700]` | open `260` / close `660` | `[200, 700]` ✅ | `[200, 700]` ✅ | `[200, 700]` ✅ |
 
 ---
 
 ## 六、修复优先级路线图
 
-1. **已完成（本次交付）**：
-   - 升级 `web/fpv_cockpit.html` 至 v2.0 赛博版（修复 `P0-01`、`P1-01`，新增 `±π` 极坐标雷达、IMU 航向罗盘、MJPEG 一键截帧、硬限位微调滑条、断连/切后台急停保护横幅）。
-   - 新增纯只读 `scripts/hardware_self_check.py` 与 `desktop/Hardware_SelfCheck.desktop`，覆盖电源/雷达/IMU/RGB/内存/磁盘/端口一键体检。
+1. **已完成（含 2026-12-26 P0 全清零）**：
+   - 修复全部 **4 项 P0**（`P0-01`–`P0-04`）：驾驶舱 v2.0 限位与断连保护；`heading_hold_node.py` `/scan` 超时/空帧 Fail-Safe 与看门狗 3 帧零速；`yolo_depth_tracker_node.py` 丢目标即停与 `/scan` 断流拦停；`pixar_arm_tracker_node.py` `build_servo_msg()` 底层 ID 6 硬拦截与分 ID 钳制。
+   - 新增纯只读 `scripts/hardware_self_check.py` 与 `desktop/Hardware_SelfCheck.desktop`，实机验证 `PASS=7, WARN=0, FAIL=0`。
    - 建立脱离 ROS/Jetson 的 `tests/` 离线 `pytest` 单元测试与 GitHub Actions CI。
-2. **下一阶段实机建议（待现场确认后分批验证）**：
-   - 补齐 `P0-02`、`P0-03`（`/scan` 超时 Fail-Closed + `lost-hold` 线速度清零 + `/estop` 高优先级订阅）。
-   - 加固 `P0-04`（`build_servo_msg()` 底层硬拦截 ID 6 与分 ID 限位）。
-   - 优化 `P1-02`–`P1-07`（启动失败立即清理、`MemAvailable` 预检、`run_fpv_cockpit.sh` 默认 `8889`、`straight_test.py` Py3 CSV 兼容）。
+2. **下一阶段实机建议（P1 / P2 持续加固）**：
+   - 优化 `P1-02`–`P1-07`（启动失败立即清理、`MemAvailable` 预检、`run_fpv_cockpit.sh` 默认 `8889`、`straight_test.py` Py3 CSV 兼容、模块 5 `PYTHONPATH` 保护）。
+   - 可选新增高优先级 `/estop` (`std_msgs/Bool`) 订阅通道。

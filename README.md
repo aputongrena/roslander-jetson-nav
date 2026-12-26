@@ -10,7 +10,7 @@
 ![Platform Jetson Nano](https://img.shields.io/badge/Platform-Jetson_Nano_(4GB)-76B900?logo=nvidia&logoColor=white)
 ![ROS Melodic](https://img.shields.io/badge/ROS-Melodic_(Ubuntu_18.04)-22314E?logo=ros&logoColor=white)
 ![Python 2.7 / 3.6](https://img.shields.io/badge/Python-2.7_%7C_3.6-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-24_passed_(offline)-2EA043)
+![Tests](https://img.shields.io/badge/pytest-28_passed_(offline)-2EA043)
 ![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 </div>
@@ -162,7 +162,7 @@ Served as a single offline file ([`web/fpv_cockpit.html`](web/fpv_cockpit.html))
 python -m pytest -v tests/
 ```
 
-All **24 unit & static checks** run via AST extraction in `< 0.5 s` (covering `±π` sector filtering, PD heading hold & obstacle hysteresis, servo protocol & ID 6 isolation, read-only AST verification of `hardware_self_check.py`, and zero-CDN/ES5 checks on `web/fpv_cockpit.html`). Verified automatically on every push/PR by [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+All **28 unit & static checks** run via AST extraction in `< 0.5 s` (covering `±π` sector filtering, PD heading hold & obstacle hysteresis, `/scan` staleness fail-safe, servo protocol & ID 6 isolation, read-only AST verification of `hardware_self_check.py`, and zero-CDN/ES5 checks on `web/fpv_cockpit.html`). Verified automatically on every push/PR by [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ### 2. Deploy to ROSLander (`roslander_upgrade`)
 

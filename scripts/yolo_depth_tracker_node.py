@@ -96,6 +96,7 @@ class YoloDepthTracker(object):
         self.lat_deadzone_px = float(rospy.get_param("~lat_deadzone_px", 20.0))
         self.scan_block_distance = float(
             rospy.get_param("~scan_block_distance", 0.35))
+        self.scan_timeout = float(rospy.get_param("~scan_timeout", 0.5))
         self.front_angle_deg = float(rospy.get_param("~front_angle_deg", 30.0))
         self.loss_timeout = float(rospy.get_param("~loss_timeout", 0.8))
         self.rate = float(rospy.get_param("~rate", 20.0))
@@ -104,7 +105,9 @@ class YoloDepthTracker(object):
         self.lock = threading.Lock()
         self.latest_depth = None
         self.front_distance = None
+        self.last_scan_time = None
         self.scan_blocked = False
+        self.scan_block_reason = ""
 
         self.pub_cmd = rospy.Publisher(self.cmd_vel_topic, Twist, queue_size=1)
         self.pub_debug = rospy.Publisher(self.debug_topic, Image, queue_size=1)
@@ -169,10 +172,27 @@ class YoloDepthTracker(object):
             rospy.logwarn_throttle(5.0, "depth_cb error: %s", str(exc))
 
     def scan_cb(self, msg):
+        # 无论前向是否有有效回波都刷新接收时间戳，便于区分断流与无回波。
+        self.last_scan_time = time.time()
         try:
             self.front_distance = self._front_distance(msg)
         except Exception:  # noqa: BLE001
             self.front_distance = None
+
+    def _is_scan_blocking(self, now=None):
+        """激光雷达断流、超时、前向无有效点或近距有障碍时返回 True（Fail-Safe）。"""
+        ts = time.time() if now is None else now
+        if self.last_scan_time is None or (ts - self.last_scan_time) > self.scan_timeout:
+            self.scan_block_reason = "SCAN STALE"
+            return True
+        if self.front_distance is None:
+            self.scan_block_reason = "SCAN EMPTY"
+            return True
+        if self.front_distance < self.scan_block_distance:
+            self.scan_block_reason = "OBSTACLE"
+            return True
+        self.scan_block_reason = ""
+        return False
 
     def _front_distance(self, msg):
         if not msg.ranges:
@@ -272,10 +292,9 @@ class YoloDepthTracker(object):
             else:
                 linear = 0.0
 
-        # Laser scan safety: forbid forward while a front obstacle is too close.
+        # Laser scan safety (Fail-Safe): /scan 断流/超时/无有效点/近距障碍均禁止前进。
         self.scan_blocked = False
-        if linear > 0.0 and self.front_distance is not None and \
-                self.front_distance < self.scan_block_distance:
+        if linear > 0.0 and self._is_scan_blocking(now):
             linear = 0.0
             self.scan_blocked = True
 
@@ -342,17 +361,19 @@ class YoloDepthTracker(object):
                     self.last_detect_time = now
                     twist = self._compute_control(bgr, sel)
                     status = "tracking"
-                elif now - self.last_detect_time > self.loss_timeout:
+                else:
+                    # 目标丢失立即清零停车，禁止惯性续发旧速度（P0-03 修复）。
+                    twist = Twist()
+                    status = "lost"
+                self._publish_debug(bgr, sel, twist, status)
+            else:
+                if self.last_detect_time <= 0.0 or (now - self.last_detect_time) > self.loss_timeout:
                     twist = Twist()
                     status = "lost"
                 else:
-                    twist = self.last_twist
-                    status = "lost-hold"
-                self._publish_debug(bgr, sel, twist, status)
-            else:
-                if now - self.last_detect_time > self.loss_timeout:
+                    # 未收到新图像帧时同样不续发旧前进速度，安全置零。
                     twist = Twist()
-                    status = "lost"
+                    status = "no-frame-stop"
 
             self.pub_cmd.publish(twist)
             self.last_twist = twist

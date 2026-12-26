@@ -61,6 +61,17 @@ COCO_CLASSES = [
 # 总线舵机脉宽转角度比例（源自 servo_controllers/joint_position_controller.py：240度/1000）
 DEG_PER_PULSE = 0.24
 
+# 合法总线舵机硬限位与黑名单（严禁向未映射的 6 号舵机发送任何指令）
+SERVO_HARD_LIMITS = {
+    1: (220.0, 780.0),
+    2: (600.0, 820.0),
+    3: (0.0, 250.0),
+    4: (220.0, 590.0),
+    5: (300.0, 700.0),
+    10: (200.0, 700.0),
+}
+BLOCKED_SERVO_IDS = frozenset((6,))
+
 
 def clamp(val, low, high):
     """把数值严格限制在 [low, high] 安全区间内。"""
@@ -77,13 +88,17 @@ def pulse_to_deg(pulse):
 
 
 def build_servo_msg(duration_sec, id_pulse_pairs):
-    """构造 SetBusServoState 消息，duration_sec 为浮点秒。"""
+    """构造 SetBusServoState 消息：浮点秒级 duration，强制拦截 ID 6 并按分 ID 硬限位钳制。"""
     msg = SetBusServoState()
     msg.duration = float(clamp(duration_sec, 0.02, 5.0))
     items = []
     for servo_id, pulse in id_pulse_pairs:
         safe_id = int(servo_id)
-        safe_pulse = int(round(clamp(pulse, 0, 1000)))
+        if safe_id in BLOCKED_SERVO_IDS or safe_id not in SERVO_HARD_LIMITS:
+            # 底层强制丢弃 ID 6 及任何未授权舵机编号，杜绝越权发令（P0-04 修复）。
+            continue
+        low, high = SERVO_HARD_LIMITS[safe_id]
+        safe_pulse = int(round(clamp(float(pulse), low, high)))
         state = BusServoState()
         state.present_id = [1, safe_id]
         state.position = [1, safe_pulse]
@@ -122,11 +137,17 @@ class PixarArmTracker(object):
         self.roll_neutral = float(rospy.get_param("~roll_neutral", 500.0))
         self.gripper_neutral = float(rospy.get_param("~gripper_neutral", 500.0))
 
-        # 严格安全上下限（比原厂极值再收紧，防止撞击屏幕或底盘）
-        self.pan_min = float(rospy.get_param("~pan_min", 220.0))
-        self.pan_max = float(rospy.get_param("~pan_max", 780.0))
-        self.tilt_min = float(rospy.get_param("~tilt_min", 220.0))
-        self.tilt_max = float(rospy.get_param("~tilt_max", 590.0))
+        # 严格安全上下限（二次对齐 SERVO_HARD_LIMITS，防止 launch 误传越界参数）
+        pan_lo, pan_hi = SERVO_HARD_LIMITS[1]
+        tilt_lo, tilt_hi = SERVO_HARD_LIMITS[4]
+        if self.pan_id in BLOCKED_SERVO_IDS or self.pan_id not in SERVO_HARD_LIMITS:
+            raise ValueError("非法 pan_id=%s，严禁控制 ID 6 或未授权舵机" % self.pan_id)
+        if self.tilt_id in BLOCKED_SERVO_IDS or self.tilt_id not in SERVO_HARD_LIMITS:
+            raise ValueError("非法 tilt_id=%s，严禁控制 ID 6 或未授权舵机" % self.tilt_id)
+        self.pan_min = clamp(float(rospy.get_param("~pan_min", pan_lo)), pan_lo, pan_hi)
+        self.pan_max = clamp(float(rospy.get_param("~pan_max", pan_hi)), self.pan_min, pan_hi)
+        self.tilt_min = clamp(float(rospy.get_param("~tilt_min", tilt_lo)), tilt_lo, tilt_hi)
+        self.tilt_max = clamp(float(rospy.get_param("~tilt_max", tilt_hi)), self.tilt_min, tilt_hi)
 
         # 平滑带阻尼 PD 控制参数（图像偏差 -> 脉宽增量）
         self.pan_kp = float(rospy.get_param("~pan_kp", 0.055))
@@ -190,10 +211,13 @@ class PixarArmTracker(object):
         self.pub_zero_app.publish(zero)
 
     def send_servo_positions(self, duration_sec, id_pulse_pairs):
-        """下发舵机位置指令（dry_run 模式下仅记录不发布）。"""
+        """下发舵机位置指令（dry_run 模式或全部被安全拦截时不发布空消息）。"""
         if self.dry_run:
             return
         msg = build_servo_msg(duration_sec, id_pulse_pairs)
+        if not msg.state:
+            rospy.logwarn_throttle(2.0, "舵机指令均被安全规则拦截，未发送。")
+            return
         self.pub_servo.publish(msg)
 
     def move_to_neutral(self, wait_done=True):
