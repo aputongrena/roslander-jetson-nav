@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# 桌面 7 号图标启动脚本：FPV 网页驾驶舱离线托管服务。
-# 仅启动轻量 HTTP 静态文件服务托管 web/ 目录，不发布任何底盘或机械臂控制指令。
+# 桌面 7 号图标 / 开机自启脚本：FPV 网页驾驶舱 2.1 托管服务。
+# 启动带安全模式控制 API 的轻量多线程 Python 3 服务，自身不发布任何底盘或舵机指令。
 
 set +e
 
+SCRIPT_DIR="/home/ubuntu/custom_ws/src/roslander_upgrade/scripts"
 WEB_DIR="/home/ubuntu/custom_ws/src/roslander_upgrade/web"
-PREF_PORT="${FPV_PORT:-8888}"
+SERVER_PY="$SCRIPT_DIR/fpv_cockpit_server.py"
+PREF_PORT="${FPV_PORT:-8889}"
 
 if [ ! -f "$WEB_DIR/fpv_cockpit.html" ]; then
   echo "错误: 找不到 $WEB_DIR/fpv_cockpit.html"
@@ -14,12 +16,20 @@ if [ ! -f "$WEB_DIR/fpv_cockpit.html" ]; then
   exit 1
 fi
 
-# 自动检测端口是否被占用（实机开机 jupyter-lab 常占用 8888）
+if [ ! -f "$SERVER_PY" ]; then
+  echo "错误: 找不到 $SERVER_PY"
+  echo "按任意键关闭窗口..."
+  read -r -n1 -s _key
+  exit 1
+fi
+
+# 自动检测端口是否被占用（默认 8889，避开系统 jupyter-lab 8888；启用 SO_REUSEADDR）
 PORT="$(/usr/bin/python3 - "$PREF_PORT" <<'PY'
 import socket, sys
 pref = int(sys.argv[1])
 def is_free(p):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind(("0.0.0.0", p))
         return True
@@ -46,7 +56,7 @@ ETH_IP="${ETH_IP:-192.168.137.155}"
 WLAN_IP="${WLAN_IP:-192.168.149.1}"
 
 echo "============================================================"
-echo " 7_FPV网页驾驶舱（纯离线单文件，零外网依赖）"
+echo " 7_FPV网页驾驶舱 2.1（纯离线 + 安全 AI 模式遥控 API）"
 echo "============================================================"
 if [ "$PORT" != "$PREF_PORT" ]; then
   echo " [提示] 端口 $PREF_PORT 已被占用（如系统 jupyter-lab），"
@@ -82,8 +92,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-cd "$WEB_DIR" || exit 1
-/usr/bin/python3 -m http.server "$PORT" --bind 0.0.0.0 &
+/usr/bin/python3 "$SERVER_PY" --host 0.0.0.0 --port "$PORT" --web-dir "$WEB_DIR" &
 SERVER_PID=$!
 wait "$SERVER_PID"
 

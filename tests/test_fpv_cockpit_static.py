@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Static verification tests for the offline FPV web cockpit v2.0 HTML/CSS/JS."""
+"""Static verification tests for the offline FPV web cockpit v2.1 HTML/CSS/JS."""
 import re
 
 from _loader import read_text
@@ -72,6 +72,33 @@ def test_v2_features_present():
     assert "encodeURIComponent" not in html
 
 
+def test_v21_features_present():
+    html = _cockpit()
+    assert "COCKPIT 2.1" in html
+    # 1. Quality toggle (92 default / 65 low-bandwidth).
+    assert 'id="btnQualityHigh"' in html
+    assert 'id="btnQualityLow"' in html
+    assert 'data-quality="92"' in html
+    assert 'data-quality="65"' in html
+    assert "var videoQuality = 92;" in html
+    assert "&type=mjpeg&quality=" in html
+    # 2. Raw 16UC1 depth topic removed; replaced by viewable depth colormap topic.
+    assert "/gemini_camera/depth/image_raw" not in html
+    assert "/roslander_upgrade/depth_colormap" in html
+    assert "· 原厂" in html
+    assert "· 待开启" in html
+    # 3. Remote AI mode control panel & safety confirmation for mode 5.
+    assert 'id="aiModePanel"' in html
+    assert 'id="btnModeDepth"' in html
+    assert 'id="btnModePixar"' in html
+    assert 'id="btnModeYolo"' in html
+    assert 'id="btnModeStopAll"' in html
+    assert '"/api/mode/status"' in html
+    assert '"/api/mode/start"' in html
+    assert '"/api/mode/stop"' in html
+    assert "确认周围空旷？" in html
+
+
 def test_javascript_block_balanced_braces_and_no_es2020_syntax():
     html = _cockpit()
     match = re.search(r"<script>(.*)</script>", html, re.DOTALL)
@@ -82,3 +109,5 @@ def test_javascript_block_balanced_braces_and_no_es2020_syntax():
     # Keep ES5 compatibility for older Ubuntu 18.04 / Jetson Nano Chromium.
     assert "?." not in js
     assert "??" not in js
+    assert "=>" not in js
+    assert not re.search(r"\b(?:let|const)\s+", js)

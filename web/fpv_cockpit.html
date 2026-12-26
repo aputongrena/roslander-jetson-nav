@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ROSLander FPV 驾驶舱 2.0 // 赛博版</title>
+<title>ROSLander FPV 驾驶舱 2.1 // 真·全遥控版</title>
 <style>
   :root {
     --bg: #040812;
@@ -711,6 +711,93 @@
     flex-shrink: 0;
   }
 
+  /* 2.1 新增：画质切换组与远程 AI 模式控制面板 */
+  .quality-toggle {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid rgba(0, 229, 255, 0.45);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .quality-btn {
+    background: rgba(4, 10, 22, 0.9);
+    color: var(--muted);
+    border: 0;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-family: var(--mono);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .quality-btn.active {
+    background: rgba(0, 229, 255, 0.28);
+    color: #ffffff;
+  }
+  .quality-btn + .quality-btn {
+    border-left: 1px solid rgba(0, 229, 255, 0.35);
+  }
+
+  .ai-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+  .ai-btn {
+    padding: 6px 5px;
+    border-radius: 4px;
+    border: 1px solid rgba(0, 229, 255, 0.38);
+    background: rgba(8, 22, 42, 0.92);
+    color: #d8f3ff;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    line-height: 1.25;
+  }
+  .ai-btn:hover { background: rgba(0, 140, 190, 0.28); }
+  .ai-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .ai-btn.running {
+    border-color: var(--ok);
+    background: rgba(0, 128, 70, 0.32);
+    color: #dcfce7;
+    box-shadow: 0 0 8px rgba(0, 230, 118, 0.28);
+  }
+  .ai-btn.warn-btn {
+    border-color: rgba(255, 179, 0, 0.55);
+    color: #fde68a;
+  }
+  .ai-btn.stop-all {
+    border-color: rgba(255, 45, 85, 0.72);
+    background: rgba(120, 12, 34, 0.45);
+    color: #ffe4ea;
+  }
+  .ai-btn.stop-all:hover { background: rgba(190, 20, 56, 0.58); }
+  .ai-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    font-family: var(--mono);
+    color: var(--muted);
+  }
+  .ai-meta strong.mem-low { color: #ff6b81; }
+  .ai-meta strong.mem-ok { color: #86efac; }
+  .ai-note {
+    font-size: 10px;
+    line-height: 1.35;
+    color: #93c5fd;
+    background: rgba(3, 9, 20, 0.85);
+    border: 1px dashed rgba(0, 229, 255, 0.28);
+    border-radius: 4px;
+    padding: 3px 6px;
+    min-height: 22px;
+  }
+  .ai-note.err {
+    color: #fecdd3;
+    border-color: rgba(255, 45, 85, 0.6);
+    background: rgba(95, 12, 30, 0.35);
+  }
+
   /* 窄桌面与平板/手机横屏适配 */
   @media (max-width: 1120px) {
     .main { grid-template-columns: 224px minmax(0, 1fr) 244px; }
@@ -748,7 +835,7 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-title">ROSLANDER FPV</span>
-      <span class="ver-tag">COCKPIT 2.0</span>
+      <span class="ver-tag">COCKPIT 2.1</span>
       <span class="pill" id="wsPill">
         <span class="dot" id="wsDot"></span>
         <span id="wsText">OFFLINE</span>
@@ -822,15 +909,19 @@
     <section class="viewport">
       <div class="video-toolbar">
         <select class="topic-select" id="topicSelect">
-          <option value="/gemini_camera/rgb/image_raw">彩色相机 (/gemini_camera/rgb/image_raw)</option>
-          <option value="/gemini_camera/depth/image_raw">深度画面 (/gemini_camera/depth/image_raw)</option>
-          <option value="/yolo_tracker/debug_image">5号 YOLO 追踪 (/yolo_tracker/debug_image)</option>
-          <option value="/pixar_arm/debug_image">6号 皮克斯台灯 (/pixar_arm/debug_image)</option>
-          <option value="/object_tracking/image_result">原厂目标追踪 (/object_tracking/image_result)</option>
-          <option value="/line_following/image_result">原厂巡线画面 (/line_following/image_result)</option>
-          <option value="/ar_app/image_result">原厂 AR 画面 (/ar_app/image_result)</option>
+          <option value="/gemini_camera/rgb/image_raw">彩色相机 (/gemini_camera/rgb/image_raw) · 默认</option>
+          <option value="/roslander_upgrade/depth_colormap">深度热力图 (/roslander_upgrade/depth_colormap) · 待开启</option>
+          <option value="/yolo_tracker/debug_image">5号 AI追人 (/yolo_tracker/debug_image) · 待开启</option>
+          <option value="/pixar_arm/debug_image">6号 皮克斯台灯 (/pixar_arm/debug_image) · 待开启</option>
+          <option value="/object_tracking/image_result">原厂目标追踪 (/object_tracking/image_result) · 原厂</option>
+          <option value="/line_following/image_result">原厂巡线画面 (/line_following/image_result) · 原厂</option>
+          <option value="/ar_app/image_result">原厂 AR 画面 (/ar_app/image_result) · 原厂</option>
         </select>
         <div class="video-actions">
+          <div class="quality-toggle" id="qualityToggle" role="group" aria-label="画质切换">
+            <button class="quality-btn active" id="btnQualityHigh" type="button" data-quality="92">高清 92</button>
+            <button class="quality-btn" id="btnQualityLow" type="button" data-quality="65">省流 65</button>
+          </div>
           <button class="btn-mini" id="btnSnapshot" type="button">截帧下载</button>
           <button class="btn-mini" id="btnReloadVideo" type="button">刷新图传</button>
         </div>
@@ -890,6 +981,24 @@
           <input id="speedSlider" type="range" min="0.10" max="0.35" step="0.01" value="0.20">
         </div>
         <button class="estop-btn" id="btnEstop" type="button">■ 急停 E-STOP</button>
+      </div>
+
+      <div class="card" id="aiModePanel">
+        <div class="panel-title">
+          <span>远程 AI 模式控制</span>
+          <span class="sub-tag" id="aiPanelTag">MEM --</span>
+        </div>
+        <div class="ai-meta">
+          <span>可用内存: <strong id="aiMemText">-- MB</strong></span>
+          <span>阈值 ≥600MB · 5/6互斥</span>
+        </div>
+        <div class="ai-grid">
+          <button class="ai-btn" id="btnModeDepth" type="button">深度热力图</button>
+          <button class="ai-btn" id="btnModePixar" type="button">6号 皮克斯台灯</button>
+          <button class="ai-btn warn-btn" id="btnModeYolo" type="button">5号 AI追人</button>
+          <button class="ai-btn stop-all" id="btnModeStopAll" type="button">■ 全部停止</button>
+        </div>
+        <div class="ai-note" id="aiStatusMsg">待机：仅在手动点击后启停对应节点。</div>
       </div>
 
       <div class="card">
@@ -998,6 +1107,8 @@
   var btnUnlockSafety = document.getElementById("btnUnlockSafety");
 
   var topicSelect = document.getElementById("topicSelect");
+  var btnQualityHigh = document.getElementById("btnQualityHigh");
+  var btnQualityLow = document.getElementById("btnQualityLow");
   var btnSnapshot = document.getElementById("btnSnapshot");
   var btnReloadVideo = document.getElementById("btnReloadVideo");
   var videoStream = document.getElementById("videoStream");
@@ -1008,6 +1119,14 @@
   var hudWarnOverlay = document.getElementById("hudWarnOverlay");
   var hudVel = document.getElementById("hudVel");
   var hudHost = document.getElementById("hudHost");
+
+  var aiPanelTag = document.getElementById("aiPanelTag");
+  var aiMemText = document.getElementById("aiMemText");
+  var aiStatusMsg = document.getElementById("aiStatusMsg");
+  var btnModeDepth = document.getElementById("btnModeDepth");
+  var btnModePixar = document.getElementById("btnModePixar");
+  var btnModeYolo = document.getElementById("btnModeYolo");
+  var btnModeStopAll = document.getElementById("btnModeStopAll");
 
   var radarCanvas = document.getElementById("radarCanvas");
   var radarCtx = radarCanvas.getContext("2d");
@@ -1079,6 +1198,28 @@
 
   var servoSliderMap = {};
   var servoValMap = {};
+
+  // 2.1 图传画质与远程 AI 模式状态
+  var RGB_DEFAULT_TOPIC = "/gemini_camera/rgb/image_raw";
+  var videoQuality = 92;
+  var videoRetryTimer = null;
+  var videoRetryLeft = 0;
+  var aiBusy = false;
+  var aiModesState = {
+    depth_colormap: { running: false },
+    pixar_arm: { running: false },
+    yolo_tracker: { running: false }
+  };
+  var AI_TOPIC_MAP = {
+    depth_colormap: "/roslander_upgrade/depth_colormap",
+    pixar_arm: "/pixar_arm/debug_image",
+    yolo_tracker: "/yolo_tracker/debug_image"
+  };
+  var AI_LABEL_MAP = {
+    depth_colormap: "深度热力图",
+    pixar_arm: "6号 皮克斯台灯",
+    yolo_tracker: "5号 AI追人"
+  };
 
   function setLog(txt) {
     logLine.textContent = txt;
@@ -1670,11 +1811,22 @@
   }
   setInterval(controlTick, 100);
 
-  // 图传加载（ROS Melodic web_video_server 必须直传字面 "/"）
-  function loadVideo(forceReload) {
+  // 图传加载（ROS Melodic web_video_server 必须直传字面 "/"；默认高清 92，可切省流 65）
+  function clearVideoRetry() {
+    if (videoRetryTimer) {
+      clearTimeout(videoRetryTimer);
+      videoRetryTimer = null;
+    }
+  }
+
+  function loadVideo(forceReload, retryCount) {
+    clearVideoRetry();
+    if (typeof retryCount === "number") {
+      videoRetryLeft = retryCount;
+    }
     var topic = topicSelect.value;
-    var url = videoBase + "?topic=" + topic + "&type=mjpeg&quality=70";
-    hudTopic.textContent = "CH: " + topic;
+    var url = videoBase + "?topic=" + topic + "&type=mjpeg&quality=" + videoQuality;
+    hudTopic.textContent = "CH: " + topic + " | Q" + videoQuality;
     videoHintUrl.textContent = url;
     videoHint.classList.remove("show");
     if (forceReload) {
@@ -1684,13 +1836,236 @@
       videoStream.src = url;
     }
   }
-  videoStream.onerror = function () { videoHint.classList.add("show"); };
-  videoStream.onload = function () { videoHint.classList.remove("show"); };
+
+  function setVideoQuality(q) {
+    videoQuality = (q === 65) ? 65 : 92;
+    btnQualityHigh.classList.toggle("active", videoQuality === 92);
+    btnQualityLow.classList.toggle("active", videoQuality === 65);
+    loadVideo(true, 0);
+    setLog("图传画质切换为: Q" + videoQuality + (videoQuality === 92 ? " (高清)" : " (省流)"));
+  }
+
+  btnQualityHigh.addEventListener("click", function () { setVideoQuality(92); });
+  btnQualityLow.addEventListener("click", function () { setVideoQuality(65); });
+
+  videoStream.onerror = function () {
+    videoHint.classList.add("show");
+    if (videoRetryLeft > 0) {
+      videoRetryLeft -= 1;
+      clearVideoRetry();
+      videoRetryTimer = setTimeout(function () {
+        loadVideo(true, videoRetryLeft);
+      }, 2200);
+    }
+  };
+  videoStream.onload = function () {
+    clearVideoRetry();
+    videoRetryLeft = 0;
+    videoHint.classList.remove("show");
+  };
   topicSelect.addEventListener("change", function () {
-    loadVideo(true);
+    loadVideo(true, 0);
     setLog("图传切换: " + topicSelect.value);
   });
-  btnReloadVideo.addEventListener("click", function () { loadVideo(true); });
+  btnReloadVideo.addEventListener("click", function () { loadVideo(true, 0); });
+
+  // 2.1 远程 AI 模式控制（同源安全 API，ES5 XMLHttpRequest，零外链）
+  function setAiNote(text, isErr) {
+    aiStatusMsg.textContent = text;
+    if (isErr) {
+      aiStatusMsg.classList.add("err");
+    } else {
+      aiStatusMsg.classList.remove("err");
+    }
+  }
+
+  function apiRequest(method, path, bodyObj, cb) {
+    var xhr = new XMLHttpRequest();
+    xhr.open(method, path, true);
+    xhr.timeout = 12000;
+    if (bodyObj !== null && bodyObj !== undefined) {
+      xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
+    }
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      var parsed = null;
+      try {
+        parsed = JSON.parse(xhr.responseText);
+      } catch (e) {
+        parsed = null;
+      }
+      cb(xhr.status, parsed);
+    };
+    xhr.ontimeout = function () { cb(0, { ok: false, error: "请求后端 API 超时" }); };
+    xhr.onerror = function () { cb(0, { ok: false, error: "无法连接 8889 控制 API" }); };
+    if (bodyObj !== null && bodyObj !== undefined) {
+      xhr.send(JSON.stringify(bodyObj));
+    } else {
+      xhr.send(null);
+    }
+  }
+
+  function updateTopicOptionLabels() {
+    var opts = topicSelect.options;
+    var map = {
+      "/roslander_upgrade/depth_colormap": {
+        base: "深度热力图 (/roslander_upgrade/depth_colormap)",
+        mode: "depth_colormap"
+      },
+      "/yolo_tracker/debug_image": {
+        base: "5号 AI追人 (/yolo_tracker/debug_image)",
+        mode: "yolo_tracker"
+      },
+      "/pixar_arm/debug_image": {
+        base: "6号 皮克斯台灯 (/pixar_arm/debug_image)",
+        mode: "pixar_arm"
+      }
+    };
+    for (var i = 0; i < opts.length; i++) {
+      var info = map[opts[i].value];
+      if (!info) continue;
+      var st = aiModesState[info.mode];
+      var tag = (st && st.running) ? " · 运行中" : " · 待开启";
+      opts[i].textContent = info.base + tag;
+    }
+  }
+
+  function renderAiStatus(data) {
+    if (!data || !data.modes) return;
+    aiModesState = data.modes;
+    var mem = data.mem_available_mb;
+    if (typeof mem === "number" && isFinite(mem)) {
+      var low = mem < 600;
+      aiMemText.textContent = Math.round(mem) + " MB";
+      aiMemText.className = low ? "mem-low" : "mem-ok";
+      aiPanelTag.textContent = "MEM " + Math.round(mem);
+    } else {
+      aiMemText.textContent = "未知";
+      aiMemText.className = "mem-low";
+      aiPanelTag.textContent = "MEM --";
+    }
+
+    var btns = [
+      { el: btnModeDepth, key: "depth_colormap", label: "深度热力图" },
+      { el: btnModePixar, key: "pixar_arm", label: "6号 皮克斯台灯" },
+      { el: btnModeYolo, key: "yolo_tracker", label: "5号 AI追人" }
+    ];
+    for (var i = 0; i < btns.length; i++) {
+      var item = btns[i];
+      var isRun = !!(data.modes[item.key] && data.modes[item.key].running);
+      item.el.disabled = aiBusy;
+      if (isRun) {
+        item.el.classList.add("running");
+        item.el.textContent = "■ 停止 " + item.label;
+      } else {
+        item.el.classList.remove("running");
+        item.el.textContent = "▶ 开启 " + item.label;
+      }
+    }
+    btnModeStopAll.disabled = aiBusy;
+    updateTopicOptionLabels();
+  }
+
+  function pollAiStatus() {
+    if (document.hidden) return;
+    apiRequest("GET", "/api/mode/status", null, function (code, data) {
+      if (code === 200 && data && data.ok) {
+        renderAiStatus(data);
+      } else {
+        aiPanelTag.textContent = "API OFF";
+      }
+    });
+  }
+
+  function setAiBusy(busy) {
+    aiBusy = busy;
+    btnModeDepth.disabled = busy;
+    btnModePixar.disabled = busy;
+    btnModeYolo.disabled = busy;
+    btnModeStopAll.disabled = busy;
+  }
+
+  function handleModeToggle(mode) {
+    if (aiBusy) return;
+    var isRunning = !!(aiModesState[mode] && aiModesState[mode].running);
+    if (isRunning) {
+      setAiBusy(true);
+      setAiNote("正在发送 3 帧零速刹车并停止「" + AI_LABEL_MAP[mode] + "」…", false);
+      apiRequest("POST", "/api/mode/stop", { mode: mode }, function (code, resp) {
+        setAiBusy(false);
+        if (code === 200 && resp && resp.ok) {
+          if (resp.status) renderAiStatus(resp.status);
+          topicSelect.value = RGB_DEFAULT_TOPIC;
+          loadVideo(true, 0);
+          setAiNote(resp.message || "已停止并切回彩色相机。", false);
+          setLog(resp.message || "已停止 " + mode);
+        } else {
+          var err = (resp && resp.error) ? resp.error : ("停止失败 (HTTP " + code + ")");
+          setAiNote(err, true);
+          setLog("【模式控制失败】" + err);
+          pollAiStatus();
+        }
+      });
+      return;
+    }
+
+    // 5号 AI追人启动前强制二次安全确认
+    if (mode === "yolo_tracker") {
+      var confirmed = window.confirm("确认周围空旷？\n5号 AI追人将接管底盘运动控制，启动前请确认周围空旷且无障碍贴近。");
+      if (!confirmed) {
+        setAiNote("已取消启动 5号 AI追人。", false);
+        return;
+      }
+    }
+
+    setAiBusy(true);
+    setAiNote("正在启动「" + AI_LABEL_MAP[mode] + "」…", false);
+    apiRequest("POST", "/api/mode/start", { mode: mode }, function (code, resp) {
+      setAiBusy(false);
+      if (code === 200 && resp && resp.ok) {
+        if (resp.status) renderAiStatus(resp.status);
+        var ch = resp.topic || AI_TOPIC_MAP[mode];
+        if (ch) {
+          topicSelect.value = ch;
+          loadVideo(true, 6);
+        }
+        var okMsg = (resp.message || ("已启动 " + mode)) + "（已切换画面频道）";
+        setAiNote(okMsg, false);
+        setLog(okMsg);
+      } else {
+        var errMsg = (resp && resp.error) ? resp.error : ("启动失败 (HTTP " + code + ")");
+        if (resp && resp.status) renderAiStatus(resp.status);
+        setAiNote(errMsg, true);
+        setLog("【模式拒启】" + errMsg);
+      }
+    });
+  }
+
+  function handleStopAllModes() {
+    if (aiBusy) return;
+    setAiBusy(true);
+    setAiNote("正在发送 3 帧零速刹车并停止全部 AI 模式…", false);
+    apiRequest("POST", "/api/mode/stop", { mode: "all" }, function (code, resp) {
+      setAiBusy(false);
+      if (code === 200 && resp && resp.ok) {
+        if (resp.status) renderAiStatus(resp.status);
+        topicSelect.value = RGB_DEFAULT_TOPIC;
+        loadVideo(true, 0);
+        setAiNote(resp.message || "已停止全部模式并切回彩色相机。", false);
+        setLog(resp.message || "已全部停止并切回彩色相机。");
+      } else {
+        var err = (resp && resp.error) ? resp.error : ("全部停止失败 (HTTP " + code + ")");
+        setAiNote(err, true);
+        setLog("【全部停止失败】" + err);
+        pollAiStatus();
+      }
+    });
+  }
+
+  btnModeDepth.addEventListener("click", function () { handleModeToggle("depth_colormap"); });
+  btnModePixar.addEventListener("click", function () { handleModeToggle("pixar_arm"); });
+  btnModeYolo.addEventListener("click", function () { handleModeToggle("yolo_tracker"); });
+  btnModeStopAll.addEventListener("click", handleStopAllModes);
 
   // MJPEG 画面一键截帧下载（优先走 /snapshot 接口，兼容离线与 CORS 回退）
   function pad2(n) { return n < 10 ? "0" + n : String(n); }
@@ -1884,6 +2259,8 @@
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) {
       triggerSafetyStop("页面切至后台：已自动触发 0 速急停保护。", true);
+    } else {
+      pollAiStatus();
     }
   });
   window.addEventListener("pagehide", function () {
@@ -2005,8 +2382,10 @@
 
   // 初始化（零自动运动）
   initServoSliders();
-  loadVideo();
+  loadVideo(false, 0);
   connectWs();
+  pollAiStatus();
+  setInterval(pollAiStatus, 3000);
   requestAnimationFrame(renderLoop);
 })();
 </script>
