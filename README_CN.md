@@ -10,14 +10,14 @@
 ![Platform Jetson Nano](https://img.shields.io/badge/Platform-Jetson_Nano_(4GB)-76B900?logo=nvidia&logoColor=white)
 ![ROS Melodic](https://img.shields.io/badge/ROS-Melodic_(Ubuntu_18.04)-22314E?logo=ros&logoColor=white)
 ![Python 2.7 / 3.6](https://img.shields.io/badge/Python-2.7_%7C_3.6-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-28_passed_(offline)-2EA043)
+![Tests](https://img.shields.io/badge/pytest-42_passed_(offline)-2EA043)
 ![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 </div>
 
 面向 Hiwonder ROSLander 麦轮实机的**独立隔离升级包（`roslander_upgrade`）**，所有自定义代码均部署于 `/home/ubuntu/custom_ws/src/roslander_upgrade`，**绝不修改原厂 `~/ros_ws/src`**。
 
-本仓库整合了 **8 大桌面功能模块 + 1 个纯只读一键硬件自检工具**、**纯离线零外链 FPV 网页驾驶舱 2.0 赛博版（`8889` 端口）**、逐模块 **安全审计报告**（[`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)）、**2m 直线开环 vs IMU 闭环实测对比数据**，以及可完全脱离 Jetson / ROS 离线运行的 **`pytest` 单元测试与 GitHub Actions CI**。
+本仓库整合了 **8 大桌面功能模块 + 1 个纯只读一键硬件自检工具 + 1 个 5 Hz 轻量深度热力图节点**、**纯离线零外链 FPV 网页驾驶舱 2.1 赛博版（`8889` 端口，内置 `fpv_cockpit_server.py` 安全模式控制 API）**、逐模块 **安全审计报告**（[`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)）、**2m 直线开环 vs IMU 闭环实测对比数据**，以及可完全脱离 Jetson / ROS 离线运行的 **`pytest` 单元测试（42 条）与 GitHub Actions CI**。
 
 ---
 
@@ -32,8 +32,9 @@
 | **4** | 麦轮全向自主导航 | `launch/mecanum_navigation.launch` | 封装原厂导航，`drive_type:=omni` + 麦轮优化 TEB / costmap 参数 |
 | **5** | TensorRT YOLOv5n + 深度追踪 | `scripts/yolo_depth_tracker_node.py` | 复用原厂 `YoLov5TRT`，7×7 中值深度定距，`±π` 前向 `< 0.35 m` 禁行 |
 | **6** | 皮克斯台灯 3D 盯人互动 | `scripts/pixar_arm_tracker_node.py` | 平滑阻尼 PD 腕部视觉伺服；底盘锁零；浮点秒级 `duration` 舵机协议 |
-| **7** | **FPV 网页驾驶舱 2.0** | `web/fpv_cockpit.html` | 纯离线（`8889`）：`±π` 极坐标雷达、IMU 罗盘、一键截帧、硬限位滑条 |
+| **7** | **FPV 网页驾驶舱 2.1** | `web/fpv_cockpit.html`、`scripts/fpv_cockpit_server.py` | 纯离线（`8889`）：安全远程 AI 启停 API、`92 / 65` 画质切换、雷达、罗盘、硬限位滑条 |
 | **8** | **一键只读硬件自检** | `scripts/hardware_self_check.py` | 零 Publisher 4 秒体检：电量、`/scan`、`/imu`、RGB 帧率、内存、磁盘、端口 |
+| **9** | **5 Hz 深度彩色热力图** | `scripts/depth_colormap_node.py` | 纯只读 5 Hz 伪彩色（`0.3–3.5 m` 近暖远冷）；无订阅者跳过渲染 |
 
 ---
 
@@ -59,11 +60,12 @@ flowchart LR
         YT["yolo_depth_tracker_node.py\n（TensorRT FP16 + 深度定距）"]
         PA["pixar_arm_tracker_node.py\n（SetBusServoState 浮点时长）"]
         SC["hardware_self_check.py\n（纯只读一键体检）"]
-        HTTP["http.server (:8889)\n纯离线零 CDN 托管"]
+        DC["depth_colormap_node.py\n（5 Hz 只读深度热力图）"]
+        HTTP["fpv_cockpit_server.py (:8889)\n安全模式 API + 纯离线托管"]
     end
 
     subgraph UI["操作端浏览器（电脑 / 手机）"]
-        FP["FPV 驾驶舱 2.0 赛博版\n极坐标雷达 | 航向罗盘 | 摇杆 | 舵机微调"]
+        FP["FPV 驾驶舱 2.1 赛博版\n模式 API | 画质 92/65 | 雷达 | 罗盘 | 舵机"]
     end
 
     MCU --> BR
@@ -75,6 +77,8 @@ flowchart LR
     CAM -->|"/gemini_camera/*"| YT
     CAM -->|"/gemini_camera/rgb/image_raw"| PA
     CAM -->|"/gemini_camera/rgb/image_raw"| SC
+    CAM -->|"/gemini_camera/depth/image_raw"| DC
+    DC -->|"/roslander_upgrade/depth_colormap"| WVS
     CAM --> WVS
     HH -->|"/cmd_vel"| MCU
     YT -->|"/cmd_vel"| MCU
@@ -128,7 +132,7 @@ flowchart LR
 
 ### 1. RPLIDAR S2L 倒装 `180°`（车头正前方是 `±π rad`，不是 `0 rad`）
 - **根因**：原厂 URDF（`roslander_description/urdf/roslander.urdf.xacro` 第 135–139 行）中 `lidar_joint` 设有 `rpy="0 0 3.14159265358979"`。如果沿用惯性写法判断 `|angle| <= half`，激光防撞其实是在“**看车尾**”，正前方障碍完全盲区！
-- **解法**：前向扇区统一判定为 `abs(normalize_angle(angle)) >= math.pi - half`，并过滤 `<= range_min (0.15 m)` 的机身近场噪声。FPV 驾驶舱 2.0 极坐标雷达执行 `bodyAngle = normAngle(sensorAngle + Math.PI)`，将 **`±π rad` 严格朝上标为 `FRONT`**。
+- **解法**：前向扇区统一判定为 `abs(normalize_angle(angle)) >= math.pi - half`，并过滤 `<= range_min (0.15 m)` 的机身近场噪声。FPV 驾驶舱 2.1 极坐标雷达执行 `bodyAngle = normAngle(sensorAngle + Math.PI)`，将 **`±π rad` 严格朝上标为 `FRONT`**。
 - **额外发现**：历史本地暂存备份仍停留在旧版 `0 rad`，本次从实机拉取核实后确认实机运行版已修复为 `±π rad`，切忌用旧暂存目录反向覆盖实机。
 
 ### 2. 总线舵机 `duration` 整数截断（`0.08 s → 0 ms` 猛甩）
@@ -142,9 +146,19 @@ flowchart LR
 
 ---
 
-## FPV 网页驾驶舱 2.0 赛博版
+## FPV 网页驾驶舱 2.1 赛博版
 
-单文件纯离线托管（[`web/fpv_cockpit.html`](web/fpv_cockpit.html)），**零外部 CDN、零字体外链、零公网依赖**，自适应桌面端与手机横/竖屏：
+单文件纯离线托管（[`web/fpv_cockpit.html`](web/fpv_cockpit.html) + [`scripts/fpv_cockpit_server.py`](scripts/fpv_cockpit_server.py)），**零外部 CDN、零字体外链、零公网依赖**，自适应桌面端与手机横/竖屏：
+
+### v2.1 新特性
+- **安全远程 AI 启停 API（`scripts/fpv_cockpit_server.py`）**：纯 Python 3 标准库多线程后端，提供 `GET /api/mode/status`、`POST /api/mode/start`、`POST /api/mode/stop`：
+  - **防命令注入与静态安全**：严格通过固定白名单 `MODE_SPECS` 查表启停（禁用 `shell=True`，零用户输入拼接），屏蔽路径穿越、关闭目录列表并限制请求体不超过 `4096 B`；
+  - **互斥锁与 600 MB 内存守卫**：对 5 号（YOLOv5n 追人）与 6 号（皮克斯台灯盯人）启用 `trt_ai` 互斥保护，且可用内存 `< 600 MB` 时拒绝启动；
+  - **停机三帧零速刹车**：停止模式前先连续发布 3 帧零速 `/cmd_vel`，再优雅终止子进程组；服务启动时不自动拉起任何 AI 模式或发令。
+- **5 Hz 近暖远冷深度热力图节点（`scripts/depth_colormap_node.py`）**：兼容 Python `2.7 / 3.6+`，订阅 `/gemini_camera/depth/image_raw` 并以 `5 Hz` 限频映射 `0.3–3.5 m` 深度（**近暖色红黄 → 远冷色蓝紫**，无效 `0`/NaN/Inf 严格置黑）；无订阅者自动跳过渲染，零底盘/舵机发布器。
+- **高清 92 / 省流 65 画质切换**：图传栏一键切换 **高清 `92`（默认）** 与 **省流 `65`** MJPEG 画质，兼顾局域网清晰度与无线链路流畅度。
+
+### 驾驶舱核心能力
 
 - **2D 极坐标激光雷达 Canvas**：`±π rad` 朝上标为 `FRONT`，高亮 `±15°` 扇区，带 **`0.35 m` 红色危险圈 / `0.60 m` 琥珀警戒圈**，支持 `1.5 / 2.5 / 4.0 m` 量程切换。
 - **IMU 实时航向罗盘仪表**：订阅 `/imu`，自动兼容四元数（`QUAT`）与陀螺仪积分回退（`GYRO`），支持一键归零参考角。
@@ -162,7 +176,7 @@ flowchart LR
 python -m pytest -v tests/
 ```
 
-共 **28 项**离线测试（通过 AST 提取真实算法逻辑，耗时 `< 0.5 s`），覆盖 `±π` 雷达扇区过滤、PD 航向保持与防撞滞回、`/scan` 超时 Fail-Safe 与丢目标即停、舵机协议与 ID 6 底层拦截、`hardware_self_check.py` 纯只读 AST 断言、以及 `fpv_cockpit.html` 零外链 / ES5 兼容校验。每次 push/PR 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 自动执行。
+共 **42 项**离线测试（通过 AST 提取真实算法逻辑，耗时 `< 1.1 s`），覆盖 `±π` 雷达扇区过滤、PD 航向保持与防撞滞回、`/scan` 超时 Fail-Safe 与丢目标即停、舵机协议与 ID 6 底层拦截、`hardware_self_check.py` 纯只读 AST 断言、`fpv_cockpit_server.py` 白名单/互斥/600 MB 内存守卫 API、`depth_colormap_node.py` 归一化与限频逻辑，以及 `fpv_cockpit.html` 零外链 / ES5 兼容校验。每次 push/PR 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 自动执行。
 
 ### 2. 实机部署指南（仅操作 `custom_ws`）
 
@@ -180,7 +194,7 @@ cp ~/custom_ws/src/roslander_upgrade/web/fpv_cockpit.html \
 # 执行纯只读一键硬件自检（不发任何电机/舵机指令）
 python2 ~/custom_ws/src/roslander_upgrade/scripts/hardware_self_check.py --duration 4
 
-# 在 8889 端口托管离线 FPV 驾驶舱 2.0
+# 在 8889 端口托管离线 FPV 驾驶舱 2.1（含安全 AI 模式控制 API）
 FPV_PORT=8889 bash ~/custom_ws/src/roslander_upgrade/scripts/run_fpv_cockpit.sh
 # 浏览器访问: http://<小车IP>:8889/fpv_cockpit.html
 ```

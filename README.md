@@ -10,14 +10,14 @@
 ![Platform Jetson Nano](https://img.shields.io/badge/Platform-Jetson_Nano_(4GB)-76B900?logo=nvidia&logoColor=white)
 ![ROS Melodic](https://img.shields.io/badge/ROS-Melodic_(Ubuntu_18.04)-22314E?logo=ros&logoColor=white)
 ![Python 2.7 / 3.6](https://img.shields.io/badge/Python-2.7_%7C_3.6-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-28_passed_(offline)-2EA043)
+![Tests](https://img.shields.io/badge/pytest-42_passed_(offline)-2EA043)
 ![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 </div>
 
 An **isolated, zero-factory-modification** real-robot upgrade package (`roslander_upgrade`) deployed under `/home/ubuntu/custom_ws/src/roslander_upgrade` on the Hiwonder ROSLander mecanum robot. The factory `~/ros_ws/src` tree stays **100% untouched**.
 
-This repository bundles **8 functional desktop modules + 1 new read-only hardware self-check**, a **zero-CDN offline FPV web cockpit v2.0 (Cyber Edition)** served on port `8889`, a line-level **safety audit** ([`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)), **measured 2 m straight-line closed-loop benchmarks**, and an **offline `pytest` suite + GitHub Actions CI**.
+This repository bundles **8 functional desktop modules + 1 new read-only hardware self-check + 1 lightweight depth colormap node**, a **zero-CDN offline FPV web cockpit v2.1 (Cyber Edition)** served on port `8889` via a safe multithreaded mode-control API (`fpv_cockpit_server.py`), a line-level **safety audit** ([`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)), **measured 2 m straight-line closed-loop benchmarks**, and an **offline `pytest` suite (42 tests) + GitHub Actions CI**.
 
 ---
 
@@ -32,8 +32,9 @@ This repository bundles **8 functional desktop modules + 1 new read-only hardwar
 | **4** | Mecanum Omni Navigation | `launch/mecanum_navigation.launch` | Wraps factory `navigation.launch` with `drive_type:=omni` + tuned TEB / costmap |
 | **5** | TensorRT YOLOv5n + Depth | `scripts/yolo_depth_tracker_node.py` | Reuses factory `YoLov5TRT`, 7×7 median depth ranging, `±π` scan block (`< 0.35 m`) |
 | **6** | Pixar Arm 3D Tracker | `scripts/pixar_arm_tracker_node.py` | Smooth damped PD wrist-camera tracking; chassis locked at zero; float `duration` |
-| **7** | **FPV Web Cockpit v2.0** | `web/fpv_cockpit.html` | Pure offline (`8889`): `±π` polar radar canvas, IMU compass, snapshot, arm sliders |
+| **7** | **FPV Web Cockpit v2.1** | `web/fpv_cockpit.html`, `scripts/fpv_cockpit_server.py` | Pure offline (`8889`): safe remote AI start/stop API, `92 / 65` quality toggle, radar, compass, arm sliders |
 | **8** | **Read-Only Self-Check** | `scripts/hardware_self_check.py` | Zero-publisher 4 s check: battery, `/scan`, `/imu`, RGB fps, RAM, disk, ports |
+| **9** | **5 Hz Depth Colormap** | `scripts/depth_colormap_node.py` | Read-only 5 Hz pseudo-color depth (`0.3–3.5 m`, warm near / cool far); skips render with zero subscribers |
 
 ---
 
@@ -59,11 +60,12 @@ flowchart LR
         YT["yolo_depth_tracker_node.py\n(TensorRT FP16 + Depth)"]
         PA["pixar_arm_tracker_node.py\n(SetBusServoState, Float Dur)"]
         SC["hardware_self_check.py\n(Read-Only Diagnostics)"]
-        HTTP["http.server (:8889)\nOffline Zero-CDN Host"]
+        DC["depth_colormap_node.py\n(5 Hz Read-Only Pseudo-Color)"]
+        HTTP["fpv_cockpit_server.py (:8889)\nSafe Mode API + Offline Host"]
     end
 
     subgraph UI["Operator Browser (Desktop / Phone)"]
-        FP["FPV Cockpit v2.0 (Cyber Edition)\nPolar Radar | Compass | Joystick | Arm Sliders"]
+        FP["FPV Cockpit v2.1 (Cyber Edition)\nMode API | Quality 92/65 | Radar | Compass | Arm"]
     end
 
     MCU --> BR
@@ -75,6 +77,8 @@ flowchart LR
     CAM -->|"/gemini_camera/*"| YT
     CAM -->|"/gemini_camera/rgb/image_raw"| PA
     CAM -->|"/gemini_camera/rgb/image_raw"| SC
+    CAM -->|"/gemini_camera/depth/image_raw"| DC
+    DC -->|"/roslander_upgrade/depth_colormap"| WVS
     CAM --> WVS
     HH -->|"/cmd_vel"| MCU
     YT -->|"/cmd_vel"| MCU
@@ -128,7 +132,7 @@ Tested on the physical ROSLander chassis at `0.20 m/s × 10.0 s` (`~2.0 m` trave
 
 ### 1. RPLIDAR S2L Inverted 180° (`±π rad` is FRONT, not `0 rad`)
 - **Root cause:** Factory URDF (`roslander_description/urdf/roslander.urdf.xacro`, lines 135–139) defines `lidar_joint` with `rpy="0 0 3.14159265358979"`. A naive `|angle| <= half` check looks **backward** toward the chassis/screen (~`0.06 m`, filtered out by `> 0.12 m`), leaving front obstacle avoidance blind!
-- **Fix:** Check `abs(normalize_angle(angle)) >= math.pi - half` with `range_min = 0.15 m`. In the FPV v2.0 polar radar canvas, map `bodyAngle = normAngle(sensorAngle + Math.PI)` so **`±π rad` points straight UP (`FRONT`)**.
+- **Fix:** Check `abs(normalize_angle(angle)) >= math.pi - half` with `range_min = 0.15 m`. In the FPV v2.1 polar radar canvas, map `bodyAngle = normAngle(sensorAngle + Math.PI)` so **`±π rad` points straight UP (`FRONT`)**.
 - **Bonus catch:** An older local staging backup still carried the `0 rad` bug; pulling directly from the live robot confirmed `heading_hold_node.py` and `yolo_depth_tracker_node.py` are patched. Never overwrite the live robot from stale staging snapshots.
 
 ### 2. Bus Servo `duration` Integer Truncation (`0.08 s → 0 ms`)
@@ -142,9 +146,19 @@ Tested on the physical ROSLander chassis at `0.20 m/s × 10.0 s` (`~2.0 m` trave
 
 ---
 
-## FPV Web Cockpit v2.0 (Cyber Edition)
+## FPV Web Cockpit v2.1 (Cyber Edition)
 
-Served as a single offline file ([`web/fpv_cockpit.html`](web/fpv_cockpit.html)) — **zero external CDN, fonts, or internet access required**, responsive across desktop, tablet, and mobile portrait/landscape:
+Served as a single offline file ([`web/fpv_cockpit.html`](web/fpv_cockpit.html)) via [`scripts/fpv_cockpit_server.py`](scripts/fpv_cockpit_server.py) — **zero external CDN, fonts, or internet access required**, responsive across desktop, tablet, and mobile portrait/landscape:
+
+### What's New in v2.1
+- **Safe Remote AI Mode Control API (`scripts/fpv_cockpit_server.py`):** Stdlib-only Python 3 multithreaded server exposing `GET /api/mode/status`, `POST /api/mode/start`, and `POST /api/mode/stop`.
+  - **Injection-safe:** Strictly looks up commands from a fixed `MODE_SPECS` whitelist (`shell=False`, zero user input concatenation), blocks path traversal, disables directory listings, and caps request bodies at `4096 B`.
+  - **TRT Mutual Exclusion & 600 MB Memory Guard:** Enforces `trt_ai` mutual exclusion between Module 5 (YOLOv5n tracking) and Module 6 (Pixar arm tracking) and rejects launches when `MemAvailable < 600 MB`.
+  - **Zero-Speed Brake on Stop:** Publishes 3 consecutive zero `Twist` frames before gracefully terminating the target process group. Starts up with zero auto-launched AI modes or motor/servo commands.
+- **5 Hz Depth Colormap Node (`scripts/depth_colormap_node.py`):** Dual Python `2.7 / 3.6+` read-only node converting `/gemini_camera/depth/image_raw` (`0.3–3.5 m`) into BGR pseudo-color (**near warm red/yellow → far cool blue/violet**, invalid `0`/NaN/Inf pixels strictly black). Rate-limited to `5 Hz`, skips rendering when there are zero subscribers, and holds zero chassis/servo publishers.
+- **Stream Quality Toggle (`92 / 65`):** One-click MJPEG quality switch between **High (`92`, default)** and **Data-Saver (`65`)** directly in the cockpit video bar.
+
+### Core Cockpit Features
 
 - **2D Polar LiDAR Radar Canvas:** `±π rad` rotated UP (`FRONT`), `±15°` sector highlight, dashed **`0.35 m` danger** / **`0.60 m` warn** rings, switchable `1.5 / 2.5 / 4.0 m` range.
 - **IMU Heading Compass Gauge:** Real-time `/imu` yaw dial supporting both valid quaternions (`QUAT`) and gyro-z integration fallback (`GYRO`) with one-click zero reference.
@@ -162,7 +176,7 @@ Served as a single offline file ([`web/fpv_cockpit.html`](web/fpv_cockpit.html))
 python -m pytest -v tests/
 ```
 
-All **28 unit & static checks** run via AST extraction in `< 0.5 s` (covering `±π` sector filtering, PD heading hold & obstacle hysteresis, `/scan` staleness fail-safe, servo protocol & ID 6 isolation, read-only AST verification of `hardware_self_check.py`, and zero-CDN/ES5 checks on `web/fpv_cockpit.html`). Verified automatically on every push/PR by [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+All **42 unit & static checks** run via AST extraction in `< 1.1 s` (covering `±π` sector filtering, PD heading hold & obstacle hysteresis, `/scan` staleness fail-safe, servo protocol & ID 6 isolation, read-only AST verification of `hardware_self_check.py`, `fpv_cockpit_server.py` whitelist/mutex/600 MB guard API, `depth_colormap_node.py` normalization & rate-limiting, and zero-CDN/ES5 checks on `web/fpv_cockpit.html`). Verified automatically on every push/PR by [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ### 2. Deploy to ROSLander (`roslander_upgrade`)
 
@@ -180,7 +194,7 @@ cp ~/custom_ws/src/roslander_upgrade/web/fpv_cockpit.html \
 # Run read-only hardware self-check (sends zero motor/servo commands)
 python2 ~/custom_ws/src/roslander_upgrade/scripts/hardware_self_check.py --duration 4
 
-# Serve offline FPV cockpit v2.0 on port 8889
+# Serve offline FPV cockpit v2.1 (with safe mode API) on port 8889
 FPV_PORT=8889 bash ~/custom_ws/src/roslander_upgrade/scripts/run_fpv_cockpit.sh
 # Access via http://<robot-ip>:8889/fpv_cockpit.html
 ```
