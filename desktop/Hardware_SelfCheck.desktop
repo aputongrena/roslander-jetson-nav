@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=8_一键硬件自检
+Name[zh_CN]=8_一键硬件自检
+Comment=Read-only 4 s hardware self-check for battery, LiDAR, IMU, RGB, RAM, and disk
+Comment[zh_CN]=纯只读 4 秒一键自检：电量、S2L 雷达(±π)、IMU 零偏、RGB 帧率、内存与磁盘
+Exec=/usr/bin/python2 /home/ubuntu/custom_ws/src/roslander_upgrade/scripts/hardware_self_check.py --duration 4 --wait-key
+Path=/home/ubuntu/custom_ws/src/roslander_upgrade/scripts
+Icon=utilities-system-monitor
+Terminal=true
+Categories=Utility;Engineering;
+StartupNotify=true
