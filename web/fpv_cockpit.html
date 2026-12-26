@@ -647,6 +647,29 @@
     background: rgba(0, 128, 70, 0.24);
     color: #d1fae5;
   }
+  .arm-btn:disabled,
+  .btn-mini:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    filter: grayscale(0.5);
+  }
+  .arm-btn.wave-greet {
+    border-color: rgba(255, 179, 0, 0.85);
+    background: rgba(180, 100, 0, 0.35);
+    color: #fef3c7;
+    box-shadow: 0 0 10px rgba(255, 179, 0, 0.28);
+  }
+  .arm-lock-note {
+    display: none;
+    font-size: 10px;
+    line-height: 1.35;
+    color: #fde68a;
+    background: rgba(120, 72, 0, 0.34);
+    border: 1px solid rgba(255, 179, 0, 0.55);
+    border-radius: 4px;
+    padding: 4px 6px;
+  }
+  .arm-lock-note.show { display: block; }
 
   .servo-list {
     display: flex;
@@ -1004,8 +1027,9 @@
       <div class="card">
         <div class="panel-title">
           <span>机械臂安全预设</span>
-          <span class="sub-tag">SET_STATE</span>
+          <span class="sub-tag" id="armOwnerTag">SET_STATE</span>
         </div>
+        <div class="arm-lock-note" id="armLockNote">6号皮克斯台灯运行中：已锁定其余手动舵机防抢权，点「挥手打招呼」可让 6号对着人挥手。</div>
         <div class="arm-grid">
           <button class="arm-btn safe-home" id="btnArmHome" type="button">安全归位</button>
           <button class="arm-btn" id="btnArmStow" type="button" title="钳制在 ID4>=220 硬限位内（原厂 init.d6a 为 150）">收拢待命</button>
@@ -1057,6 +1081,7 @@
   var TOPIC_SCAN = "/scan";
   var TOPIC_IMU = "/imu";
   var TOPIC_SERVO = "/ros_robot_controller/bus_servo/set_state";
+  var TOPIC_PIXAR_GREET = "/pixar_arm/greet";
 
   // 3S 锂电池估算参数
   var V_EMPTY = 10.5;
@@ -1155,6 +1180,8 @@
   var btnArmWave = document.getElementById("btnArmWave");
   var btnArmNod = document.getElementById("btnArmNod");
   var btnArmGripper = document.getElementById("btnArmGripper");
+  var armOwnerTag = document.getElementById("armOwnerTag");
+  var armLockNote = document.getElementById("armLockNote");
   var servoDurSlider = document.getElementById("servoDurSlider");
   var servoDurVal = document.getElementById("servoDurVal");
   var servoSlidersBox = document.getElementById("servoSliders");
@@ -1205,6 +1232,7 @@
   var videoRetryTimer = null;
   var videoRetryLeft = 0;
   var aiBusy = false;
+  var pixarRunning = false;
   var aiModesState = {
     depth_colormap: { running: false },
     pixar_arm: { running: false },
@@ -1377,6 +1405,7 @@
     wsSend({ op: "advertise", topic: TOPIC_CMD_CTRL, type: "geometry_msgs/Twist" });
     wsSend({ op: "advertise", topic: TOPIC_CMD_APP, type: "geometry_msgs/Twist" });
     wsSend({ op: "advertise", topic: TOPIC_SERVO, type: "ros_robot_controller/SetBusServoState" });
+    wsSend({ op: "advertise", topic: TOPIC_PIXAR_GREET, type: "std_msgs/Empty" });
     wsSend({ op: "subscribe", topic: TOPIC_BATTERY, type: "std_msgs/UInt16", throttle_rate: 500 });
     wsSend({ op: "subscribe", topic: TOPIC_SCAN, type: "sensor_msgs/LaserScan", throttle_rate: 120 });
     wsSend({ op: "subscribe", topic: TOPIC_IMU, type: "sensor_msgs/Imu", throttle_rate: 100 });
@@ -1963,7 +1992,43 @@
       }
     }
     btnModeStopAll.disabled = aiBusy;
+    pixarRunning = !!(data.modes.pixar_arm && data.modes.pixar_arm.running);
+    syncArmControlOwnership();
     updateTopicOptionLabels();
+  }
+
+  function syncArmControlOwnership() {
+    var lockManual = !!pixarRunning;
+    var manualBtns = [
+      btnArmHome,
+      btnArmStow,
+      btnArmNod,
+      btnArmGripper,
+      btnServoApplyAll,
+      btnServoSyncHome
+    ];
+    for (var i = 0; i < manualBtns.length; i++) {
+      manualBtns[i].disabled = lockManual;
+    }
+    servoDurSlider.disabled = lockManual;
+    for (var j = 0; j < SERVO_SPECS.length; j++) {
+      var sid = SERVO_SPECS[j].id;
+      if (servoSliderMap[sid]) {
+        servoSliderMap[sid].disabled = lockManual;
+      }
+    }
+    if (lockManual) {
+      clearArmSequence();
+      armLockNote.classList.add("show");
+      armOwnerTag.textContent = "6号托管";
+      btnArmWave.classList.add("wave-greet");
+      btnArmWave.textContent = "挥手打招呼 (6号对着人)";
+    } else {
+      armLockNote.classList.remove("show");
+      armOwnerTag.textContent = "SET_STATE";
+      btnArmWave.classList.remove("wave-greet");
+      btnArmWave.textContent = "挥手打招呼";
+    }
   }
 
   function pollAiStatus() {
@@ -2280,6 +2345,10 @@
   }
 
   function sendArmPose(durationSec, pairs) {
+    if (pixarRunning) {
+      setLog("【防抢权】6号皮克斯台灯运行中，已拦截手动舵机指令");
+      return false;
+    }
     if (!wsConnected) {
       setLog("未连接 rosbridge，未发送舵机指令");
       return false;
@@ -2299,6 +2368,10 @@
   }
 
   function runArmSequence(label, steps) {
+    if (pixarRunning) {
+      setLog("【防抢权】6号皮克斯台灯运行中，已拦截手动预设动作: " + label);
+      return;
+    }
     if (!wsConnected) {
       setLog("未连接 rosbridge，无法执行动作: " + label);
       return;
@@ -2338,6 +2411,17 @@
   });
 
   btnArmWave.addEventListener("click", function () {
+    if (pixarRunning) {
+      if (!wsConnected) {
+        setLog("未连接 rosbridge，无法发送 /pixar_arm/greet 打招呼指令");
+        setAiNote("未连接 rosbridge，无法触发对着人挥手。", true);
+        return;
+      }
+      wsSend({ op: "publish", topic: TOPIC_PIXAR_GREET, msg: {} });
+      setAiNote("已触发 6号对着人打招呼 (/pixar_arm/greet)。", false);
+      setLog("已向 /pixar_arm/greet 发布 std_msgs/Empty，6号将原地挥手打招呼。");
+      return;
+    }
     runArmSequence("挥手打招呼", [
       { dur: 0.9, wait: 0.1, pairs: [[1, 500], [2, 750], [3, 15], [4, 490], [5, 500], [10, 260]] },
       { dur: 0.45, wait: 0.08, pairs: [[1, 630], [4, 520], [10, 420]] },

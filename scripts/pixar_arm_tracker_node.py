@@ -15,6 +15,7 @@ import os
 import queue
 import signal
 import sys
+import threading
 import time
 
 import cv2
@@ -32,6 +33,7 @@ import rospy
 from geometry_msgs.msg import Twist
 from ros_robot_controller.msg import BusServoState, SetBusServoState
 from sensor_msgs.msg import Image
+from std_msgs.msg import Empty
 
 # 复用原厂 TensorRT 推理目录（保持只读引用）
 _YOLO_DIR = "/home/ubuntu/ros_ws/src/example/scripts/yolov5_detect"
@@ -71,6 +73,124 @@ SERVO_HARD_LIMITS = {
     10: (200.0, 700.0),
 }
 BLOCKED_SERVO_IDS = frozenset((6,))
+
+# 互动状态机常量
+STATE_TRACKING = "TRACKING"
+STATE_GREETING = "GREETING"
+
+
+def build_greet_sequence(pan_pulse, tilt_pulse,
+                         pan_min=220.0, pan_max=780.0,
+                         tilt_min=220.0, tilt_max=590.0,
+                         roll_neutral=500.0, gripper_neutral=500.0,
+                         pan_id=1, tilt_id=4):
+    """基于当前盯人角度原地生成约 2.0s 的打招呼动作序列。
+
+    锁定当前底座 ID1(pan) 朝向不变，使用 ID5 腕部左右摇摆、ID10 夹爪开合
+    与 ID4 轻微点头（±35），所有数值严格钳制在合法安全区间内。
+    """
+    base_pan = clamp(float(pan_pulse), float(pan_min), float(pan_max))
+    base_tilt = clamp(float(tilt_pulse), float(tilt_min), float(tilt_max))
+    tilt_up = clamp(base_tilt + 35.0, float(tilt_min), float(tilt_max))
+    tilt_down = clamp(base_tilt - 35.0, float(tilt_min), float(tilt_max))
+    roll_lo, roll_hi = SERVO_HARD_LIMITS[5]
+    grip_lo, grip_hi = SERVO_HARD_LIMITS[10]
+    roll_home = clamp(float(roll_neutral), roll_lo, roll_hi)
+    grip_home = clamp(float(gripper_neutral), grip_lo, grip_hi)
+    roll_left = clamp(380.0, roll_lo, roll_hi)
+    roll_right = clamp(620.0, roll_lo, roll_hi)
+    grip_open = clamp(260.0, grip_lo, grip_hi)
+    grip_close = clamp(560.0, grip_lo, grip_hi)
+
+    return [
+        (0.35, ((pan_id, base_pan), (tilt_id, tilt_up), (5, roll_left), (10, grip_open))),
+        (0.35, ((pan_id, base_pan), (tilt_id, tilt_down), (5, roll_right), (10, grip_close))),
+        (0.35, ((pan_id, base_pan), (tilt_id, tilt_up), (5, roll_left), (10, grip_open))),
+        (0.35, ((pan_id, base_pan), (tilt_id, tilt_down), (5, roll_right), (10, grip_close))),
+        (0.30, ((pan_id, base_pan), (tilt_id, base_tilt), (5, roll_home), (10, grip_open))),
+        (0.30, ((pan_id, base_pan), (tilt_id, base_tilt), (5, roll_home), (10, grip_home))),
+    ]
+
+
+class GreetStateMachine(object):
+    """TRACKING <-> GREETING 纯状态机（无 ROS 依赖，便于离线单测）。"""
+
+    def __init__(self, auto_greet=True, lock_sec=1.5, cooldown_sec=10.0):
+        self.auto_greet = bool(auto_greet)
+        self.lock_sec = float(lock_sec)
+        self.cooldown_sec = float(cooldown_sec)
+        self.state = STATE_TRACKING
+        self.centered_since = None
+        self.last_greet_time = None
+        self.manual_pending = False
+        self.steps = []
+        self.step_idx = 0
+        self.next_step_time = 0.0
+        self.greet_end_time = 0.0
+
+    def request_manual_greet(self):
+        """标记一次手动打招呼请求；动作执行中忽略重复触发。"""
+        if self.state == STATE_GREETING:
+            return False
+        self.manual_pending = True
+        return True
+
+    def should_trigger(self, now, centered):
+        """判断当前是否应从 TRACKING 切入 GREETING。"""
+        if self.state == STATE_GREETING:
+            self.manual_pending = False
+            return False
+        if self.manual_pending:
+            return True
+        if not self.auto_greet:
+            self.centered_since = None
+            return False
+        if not centered:
+            self.centered_since = None
+            return False
+        if self.centered_since is None:
+            self.centered_since = float(now)
+        locked_long = (float(now) - self.centered_since) >= self.lock_sec
+        cooldown_ready = (
+            self.last_greet_time is None
+            or (float(now) - self.last_greet_time) >= self.cooldown_sec
+        )
+        return locked_long and cooldown_ready
+
+    def start_greet(self, now, steps):
+        """切入 GREETING 状态并装载动作帧序列。"""
+        now_f = float(now)
+        self.state = STATE_GREETING
+        self.steps = list(steps)
+        self.step_idx = 0
+        self.next_step_time = now_f
+        total_dur = 0.0
+        for dur, _pairs in self.steps:
+            total_dur += float(dur)
+        self.greet_end_time = now_f + total_dur
+        self.centered_since = None
+        self.manual_pending = False
+        self.last_greet_time = now_f
+
+    def step_greet(self, now):
+        """推进 GREETING 动作帧；返回 (frame_or_none, finished_bool)。"""
+        if self.state != STATE_GREETING:
+            return None, False
+        now_f = float(now)
+        if self.step_idx < len(self.steps) and now_f >= self.next_step_time:
+            dur, pairs = self.steps[self.step_idx]
+            self.step_idx += 1
+            self.next_step_time = now_f + float(dur)
+            return (float(dur), pairs), False
+        if self.step_idx >= len(self.steps) and now_f >= self.greet_end_time:
+            self.state = STATE_TRACKING
+            self.steps = []
+            self.step_idx = 0
+            self.centered_since = None
+            self.manual_pending = False
+            self.last_greet_time = now_f
+            return None, True
+        return None, False
 
 
 def clamp(val, low, high):
@@ -167,6 +287,19 @@ class PixarArmTracker(object):
             rospy.get_param("~return_neutral_on_loss", True))
         self.rate_hz = float(rospy.get_param("~rate", 15.0))
 
+        # 对着人打招呼状态机参数（默认自动触发 + 1.5s 锁定 + 10s 冷却）
+        self.greet_topic = rospy.get_param("~greet_topic", "/pixar_arm/greet")
+        self.auto_greet = bool(rospy.get_param("~auto_greet", True))
+        self.greet_lock_sec = float(rospy.get_param("~greet_lock_sec", 1.5))
+        self.greet_cooldown_sec = float(rospy.get_param("~greet_cooldown_sec", 10.0))
+        self.greet_lock = threading.Lock()
+        self.greet_sm = GreetStateMachine(
+            auto_greet=self.auto_greet,
+            lock_sec=self.greet_lock_sec,
+            cooldown_sec=self.greet_cooldown_sec,
+        )
+        self.last_status_label = STATE_TRACKING
+
         # 当前目标脉宽与上次下发脉宽
         self.pan_target = clamp(self.pan_neutral, self.pan_min, self.pan_max)
         self.tilt_target = clamp(self.tilt_neutral, self.tilt_min, self.tilt_max)
@@ -197,12 +330,24 @@ class PixarArmTracker(object):
 
         rospy.Subscriber(
             self.rgb_topic, Image, self.rgb_cb, queue_size=1, buff_size=2 ** 24)
+        rospy.Subscriber(
+            self.greet_topic, Empty, self.greet_cb, queue_size=1)
 
         rospy.loginfo("正在加载 YOLOv5n TensorRT 引擎: %s", engine)
         self.detector = YoLov5TRT(engine, lib, self.classes, self.conf_thresh)
         rospy.loginfo(
-            "皮克斯台灯盯人节点已就绪: target=%s rgb=%s servo=%s dry_run=%s",
-            self.target_class, self.rgb_topic, self.servo_topic, self.dry_run)
+            "皮克斯台灯盯人节点已就绪: target=%s rgb=%s servo=%s greet=%s auto_greet=%s dry_run=%s",
+            self.target_class, self.rgb_topic, self.servo_topic,
+            self.greet_topic, self.auto_greet, self.dry_run)
+
+    def greet_cb(self, _msg):
+        """接收 /pixar_arm/greet 手动触发指令，原地对着人挥手打招呼。"""
+        with self.greet_lock:
+            accepted = self.greet_sm.request_manual_greet()
+        if accepted:
+            rospy.loginfo("收到 /pixar_arm/greet，准备原地打招呼。")
+        else:
+            rospy.loginfo("当前正在执行打招呼动作，忽略重复触发。")
 
     def send_zero_twist(self):
         """发布底盘零速保护指令，确保轮子全程绝对静止。"""
@@ -349,8 +494,46 @@ class PixarArmTracker(object):
             self.send_servo_positions(self.servo_cmd_dur, cmds)
             self.returned_to_neutral = False
 
+    def _is_target_centered(self, img_w, img_h, sel):
+        """判定目标中心是否稳定落在画面死区中心内。"""
+        if sel is None:
+            return False
+        _score, _area, box = sel
+        x1, y1, x2, y2 = box
+        err_x = 0.5 * (x1 + x2) - 0.5 * img_w
+        err_y = 0.5 * (y1 + y2) - 0.5 * img_h
+        return abs(err_x) <= self.deadzone_x_px and abs(err_y) <= self.deadzone_y_px
+
+    def _begin_greeting(self, now):
+        """基于当前盯人 pan/tilt 角度启动一次原地打招呼动作。"""
+        seq = build_greet_sequence(
+            self.pan_target,
+            self.tilt_target,
+            pan_min=self.pan_min,
+            pan_max=self.pan_max,
+            tilt_min=self.tilt_min,
+            tilt_max=self.tilt_max,
+            roll_neutral=self.roll_neutral,
+            gripper_neutral=self.gripper_neutral,
+            pan_id=self.pan_id,
+            tilt_id=self.tilt_id,
+        )
+        self.greet_sm.start_greet(now, seq)
+        self.returned_to_neutral = False
+        rospy.loginfo(
+            "进入 GREETING 状态：锁定底座 ID%d=%.0f，ID%d=%.0f 原地挥手打招呼。",
+            self.pan_id, self.pan_target, self.tilt_id, self.tilt_target)
+
+    def _reset_pd_memory(self):
+        """打招呼结束恢复 TRACKING 前清零微分记忆，避免恢复瞬间猛甩。"""
+        self.prev_err_x = 0.0
+        self.prev_err_y = 0.0
+        self.filt_d_err_x = 0.0
+        self.filt_d_err_y = 0.0
+        self.last_ctrl_time = None
+
     def publish_debug(self, bgr, sel, status):
-        """发布带识别框、死区框、追踪向量与当前舵机角度的调试图像。"""
+        """发布带识别框、死区框、追踪向量、状态字样与舵机角度的调试图像。"""
         try:
             img = bgr.copy()
             h, w = img.shape[:2]
@@ -379,16 +562,19 @@ class PixarArmTracker(object):
                     img, label, (x1, max(16, y1 - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 128), 2)
 
-            info1 = "PIXAR ARM [%s] target=%s%s" % (
-                status, self.target_class, " (DRY)" if self.dry_run else "")
+            is_greet = (status == STATE_GREETING)
+            state_badge = "GREETING!" if is_greet else "TRACKING"
+            badge_color = (0, 140, 255) if is_greet else (0, 255, 255)
+            info1 = "%s | target=%s%s" % (
+                state_badge, self.target_class, " (DRY)" if self.dry_run else "")
             info2 = "ID1(pan)=%d (%.1f deg)  ID4(tilt)=%d (%.1f deg)" % (
                 int(round(self.pan_target)), pulse_to_deg(self.pan_target),
                 int(round(self.tilt_target)), pulse_to_deg(self.tilt_target))
             cv2.putText(
-                img, info1, (8, 22),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+                img, info1, (8, 24),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.65, badge_color, 2)
             cv2.putText(
-                img, info2, (8, 44),
+                img, info2, (8, 46),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
             msg = Image()
@@ -424,6 +610,27 @@ class PixarArmTracker(object):
                 self.send_zero_twist()
                 last_zero_pub = now
 
+            # 先推进 GREETING 动作状态机（即使暂无新图像帧也能按时完成挥手并恢复 TRACKING）
+            with self.greet_lock:
+                in_greet = (self.greet_sm.state == STATE_GREETING)
+                if in_greet:
+                    frame, finished = self.greet_sm.step_greet(now)
+                else:
+                    frame, finished = None, False
+                    if self.greet_sm.manual_pending:
+                        self._begin_greeting(now)
+                        frame, finished = self.greet_sm.step_greet(now)
+                        in_greet = True
+
+            if frame is not None:
+                dur_s, pairs = frame
+                self.send_servo_positions(dur_s, pairs)
+            if finished:
+                self._reset_pd_memory()
+                self.last_detect_time = now
+                in_greet = False
+                rospy.loginfo("GREETING 完成，平滑恢复 TRACKING。")
+
             try:
                 bgr = self.rgb_queue.get(timeout=0.05)
             except queue.Empty:
@@ -437,20 +644,42 @@ class PixarArmTracker(object):
                 except Exception as exc:  # noqa: BLE001
                     rospy.logwarn_throttle(5.0, "YOLOv5 推理异常: %s", str(exc))
 
-                if sel is not None:
-                    self.last_detect_time = now
-                    h, w = bgr.shape[:2]
-                    self.update_tracking(w, h, sel, now)
-                    status = "tracking"
-                elif self.return_neutral_on_loss and \
-                        self.last_detect_time > 0.0 and \
-                        (now - self.last_detect_time) > self.loss_timeout and \
-                        not self.returned_to_neutral:
-                    self.move_to_neutral(wait_done=False)
-                    status = "returning-neutral"
+                if in_greet:
+                    # GREETING 期间暂停 PD 追踪输出，仅保留调试画面显示 GREETING!
+                    if sel is not None:
+                        self.last_detect_time = now
+                    status = STATE_GREETING
                 else:
-                    status = "idle" if self.returned_to_neutral else "lost-hold"
+                    h, w = bgr.shape[:2]
+                    centered = self._is_target_centered(w, h, sel)
+                    trigger_auto = False
+                    with self.greet_lock:
+                        if self.greet_sm.should_trigger(now, centered):
+                            self._begin_greeting(now)
+                            frame_now, _fin = self.greet_sm.step_greet(now)
+                            trigger_auto = True
+                        else:
+                            frame_now = None
+                    if trigger_auto:
+                        if frame_now is not None:
+                            self.send_servo_positions(frame_now[0], frame_now[1])
+                        if sel is not None:
+                            self.last_detect_time = now
+                        status = STATE_GREETING
+                    elif sel is not None:
+                        self.last_detect_time = now
+                        self.update_tracking(w, h, sel, now)
+                        status = STATE_TRACKING
+                    elif self.return_neutral_on_loss and \
+                            self.last_detect_time > 0.0 and \
+                            (now - self.last_detect_time) > self.loss_timeout and \
+                            not self.returned_to_neutral:
+                        self.move_to_neutral(wait_done=False)
+                        status = STATE_TRACKING
+                    else:
+                        status = STATE_TRACKING
 
+                self.last_status_label = status
                 self.publish_debug(bgr, sel, status)
 
             rate.sleep()
