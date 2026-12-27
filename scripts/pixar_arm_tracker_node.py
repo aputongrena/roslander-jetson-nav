@@ -85,10 +85,11 @@ def build_greet_sequence(pan_pulse, tilt_pulse,
                          shoulder_neutral=750.0, elbow_neutral=15.0,
                          roll_neutral=500.0, gripper_neutral=500.0,
                          pan_id=1, tilt_id=4):
-    """对齐 FPV 驾驶舱手动「挥手打招呼」的舒展关节角，生成原地挥手序列（总时长 3.60s）。
+    """对齐 FPV 驾驶舱手动「挥手打招呼」的抬臂挥手关节角，生成原地挥手序列（总时长 3.60s）。
 
-    仅将手动预设中 ID1 相对 500 的偏置（0, +130, -130, +110, -110, 0）叠加到当前
-    盯人 pan 上；阶段 3 收回姿态严格对齐 move_to_neutral()（默认 ID2=750, ID3=15,
+    阶段 1–2 统一使用抬臂基础姿态 ID2=600、ID3=240（稳稳抬离车壳向前伸展），
+    仅将 ID1 相对 500 的偏置（0, +130, -130, +110, -110, 0）叠加到当前盯人 pan 上；
+    阶段 3 平滑收回姿态严格对齐 move_to_neutral()（默认 ID2=750, ID3=15,
     ID4=tilt, ID5=500, ID10=500）。全部值严格走硬限位且绝不含 ID 6。
     """
     pan_lo, pan_hi = max(float(pan_min), SERVO_HARD_LIMITS[1][0]), min(float(pan_max), SERVO_HARD_LIMITS[1][1])
@@ -106,11 +107,12 @@ def build_greet_sequence(pan_pulse, tilt_pulse,
     ro_home = clamp(float(roll_neutral), ro_lo, ro_hi)
     gr_home = clamp(float(gripper_neutral), gr_lo, gr_hi)
 
-    wave_sh = clamp(750.0, sh_lo, sh_hi)
-    wave_el = clamp(15.0, el_lo, el_hi)
+    # 抬臂基础姿态：ID2=600, ID3=240（稳稳抬离车壳向前伸展，避免折在车壳 H 标上）
+    wave_sh = clamp(600.0, sh_lo, sh_hi)
+    wave_el = clamp(240.0, el_lo, el_hi)
     wave_ro = clamp(500.0, ro_lo, ro_hi)
 
-    # 严格对应 web/fpv_cockpit.html 手动「挥手打招呼」预设的舒展关节角与 ID1 偏置
+    # 严格对应 web/fpv_cockpit.html 手动「挥手打招呼」预设的抬臂关节角与 ID1 ±130 偏置
     return [
         (0.90, (
             (pan_id, base_pan), (2, wave_sh), (3, wave_el),

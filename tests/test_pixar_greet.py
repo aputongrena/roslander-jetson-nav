@@ -142,8 +142,8 @@ def test_build_greet_sequence_matches_cockpit_preset_and_hard_limits():
     build_msg = ns["build_servo_msg"]
     limits = ns["SERVO_HARD_LIMITS"]
 
-    # Case 1: Person centered at pan=500, tilt=440 -> matches cockpit manual wave verbatim,
-    # except final frame aligns with move_to_neutral() (ID2=750, ID3=15, ID4=tilt, ID5=500, ID10=500).
+    # Case 1: Person centered at pan=500, tilt=440 -> raised forward pose ID2=600, ID3=240,
+    # ID1 wave +-130 / +-110, final frame smoothly returns to move_to_neutral() (ID2=750, ID3=15).
     seq_c = build_seq(500.0, 440.0)
     assert len(seq_c) == 6
     assert sum(d for d, _ in seq_c) == pytest.approx(3.60, abs=0.05)
@@ -159,17 +159,19 @@ def test_build_greet_sequence_matches_cockpit_preset_and_hard_limits():
         frames_c.append((dur, kv))
 
     assert frames_c[0][0] == pytest.approx(0.90)
-    assert frames_c[0][1] == {1: 500, 2: 750, 3: 15, 4: 490, 5: 500, 10: 260}
+    assert frames_c[0][1] == {1: 500, 2: 600, 3: 240, 4: 490, 5: 500, 10: 260}
+    assert all(kv[2] == 600 and kv[3] == 240 for _, kv in frames_c[:5])
     assert [kv[1] for _, kv in frames_c[1:5]] == [630, 370, 610, 390]
     assert [kv[4] for _, kv in frames_c[1:5]] == [520, 470, 520, 470]
     assert [kv[10] for _, kv in frames_c[1:5]] == [420, 260, 420, 260]
     assert frames_c[5][0] == pytest.approx(0.90)
     assert frames_c[5][1] == {1: 500, 2: 750, 3: 15, 4: 440, 5: 500, 10: 500}
 
-    # Case 2: Person on the left (pan=680, tilt=460) -> offset superimposed & clamped to [220, 780].
+    # Case 2: Person on the left (pan=680, tilt=460) -> offset +-130 clamped to [220, 780].
     seq_l = build_seq(680.0, 460.0)
     f_l = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_l]
     assert f_l[0][1] == 680
+    assert all(kv[2] == 600 and kv[3] == 240 and 6 not in kv for kv in f_l[:5])
     assert [kv[1] for kv in f_l[1:5]] == [780, 550, 780, 570]
     assert f_l[5] == {1: 680, 2: 750, 3: 15, 4: 460, 5: 500, 10: 500}
 
@@ -177,8 +179,16 @@ def test_build_greet_sequence_matches_cockpit_preset_and_hard_limits():
     seq_r = build_seq(260.0, 210.0)
     f_r = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_r]
     assert f_r[0][1] == 260
+    assert all(kv[2] == 600 and kv[3] == 240 and 6 not in kv for kv in f_r[:5])
     assert [kv[1] for kv in f_r[1:5]] == [390, 220, 370, 220]
     assert f_r[5][4] == 220
+
+    # Case 4: Extreme neutral inputs & ID 6 injection check on build_servo_msg.
+    seq_ext = build_seq(999.0, 999.0)
+    f_ext = [{s.present_id[1]: s.position[1] for s in build_msg(d, p).state} for d, p in seq_ext]
+    assert all(limits[1][0] <= kv[1] <= limits[1][1] and 6 not in kv for kv in f_ext)
+    blocked_msg = build_msg(0.5, [(6, 500), (2, 600), (3, 240)])
+    assert [s.present_id[1] for s in blocked_msg.state] == [2, 3]
 
 
 def test_run_loop_skips_yolo_inference_during_greeting_and_defaults():
@@ -228,3 +238,9 @@ def test_cockpit_routes_wave_to_greet_and_locks_manual_when_pixar_running():
     assert 'id="armLockNote"' in html
     assert "if (pixarRunning)" in html
     assert "wsSend({ op: \"publish\", topic: TOPIC_PIXAR_GREET, msg: {} });" in html
+    # Manual wave preset must match build_greet_sequence() raised pose (ID2=600, ID3=240) and ID1 +-130.
+    assert "[[1, 500], [2, 600], [3, 240], [4, 490], [5, 500], [10, 260]]" in html
+    assert "[[1, 630], [2, 600], [3, 240], [4, 520], [5, 500], [10, 420]]" in html
+    assert "[[1, 370], [2, 600], [3, 240], [4, 470], [5, 500], [10, 260]]" in html
+    assert "[[1, 610], [2, 600], [3, 240], [4, 520], [5, 500], [10, 420]]" in html
+    assert "[[1, 390], [2, 600], [3, 240], [4, 470], [5, 500], [10, 260]]" in html
