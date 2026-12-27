@@ -99,6 +99,20 @@ def test_v21_features_present():
     assert "确认周围空旷？" in html
 
 
+def test_power_mode_ui_and_api_hooks_present():
+    html = _cockpit()
+    assert 'id="powerPill"' in html
+    assert 'id="powerText"' in html
+    assert 'id="btnPowerEco"' in html
+    assert 'id="btnPowerPerf"' in html
+    assert 'id="powerNotice"' in html
+    assert "5W 省电（停语音空转）" in html
+    assert "10W 满血" in html
+    assert '"/api/power/status"' in html
+    assert '"/api/power/mode"' in html
+    assert "sudo_required" in html
+
+
 def test_javascript_block_balanced_braces_and_no_es2020_syntax():
     html = _cockpit()
     match = re.search(r"<script>(.*)</script>", html, re.DOTALL)

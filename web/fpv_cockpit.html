@@ -177,6 +177,79 @@
     color: #ffffff;
   }
 
+  /* 电源模式切换组与友好降级提示条 */
+  .power-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn-power {
+    background: rgba(4, 10, 22, 0.9);
+    color: var(--muted);
+    border: 1px solid rgba(127, 155, 184, 0.4);
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-family: var(--sans);
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-power:hover { border-color: var(--cyan); color: #e6f4ff; }
+  .btn-power:disabled { opacity: 0.48; cursor: not-allowed; }
+  .btn-power.eco.active {
+    border-color: rgba(0, 230, 118, 0.78);
+    background: rgba(0, 128, 70, 0.32);
+    color: #dcfce7;
+    box-shadow: 0 0 8px rgba(0, 230, 118, 0.28);
+  }
+  .btn-power.perf.active {
+    border-color: rgba(255, 179, 0, 0.85);
+    background: rgba(180, 100, 0, 0.34);
+    color: #fef3c7;
+    box-shadow: 0 0 8px rgba(255, 179, 0, 0.28);
+  }
+  .power-notice {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 11px;
+    flex-shrink: 0;
+    border: 1px solid rgba(0, 229, 255, 0.45);
+    background: rgba(6, 26, 46, 0.92);
+    color: #d8f3ff;
+  }
+  .power-notice.show { display: flex; }
+  .power-notice.ok {
+    border-color: rgba(0, 230, 118, 0.6);
+    background: rgba(4, 42, 28, 0.92);
+    color: #bbf7d0;
+  }
+  .power-notice.warn {
+    border-color: rgba(255, 179, 0, 0.75);
+    background: rgba(78, 44, 4, 0.94);
+    color: #fde68a;
+  }
+  .power-notice.err {
+    border-color: rgba(255, 45, 85, 0.75);
+    background: rgba(95, 12, 30, 0.92);
+    color: #fecdd3;
+  }
+  .power-notice-close {
+    background: transparent;
+    color: inherit;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-size: 11px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
   /* 断连 / 切后台 / 急停安全横幅 */
   .safety-banner {
     display: none;
@@ -866,11 +939,22 @@
       <button class="btn-mini" id="btnReconnect" type="button">重连</button>
     </div>
     <div class="status-group">
+      <div class="power-group" id="powerControls" role="group" aria-label="电源模式切换">
+        <span class="pill" id="powerPill">PWR <strong id="powerText">--</strong></span>
+        <button class="btn-power eco" id="btnPowerEco" type="button" title="切换至 5W 省电模式并结束空转的 voice_control">⚡ 5W 省电（停语音空转）</button>
+        <button class="btn-power perf" id="btnPowerPerf" type="button" title="切换至 10W MAXN 满血模式（供 YOLO 盯人使用）">🚀 10W 满血</button>
+      </div>
       <div class="pill" id="batPill">BAT <strong id="batText">-- V (--%)</strong></div>
       <div class="pill" id="scanPill">FRONT(±π) <strong id="scanText">-- m</strong></div>
       <div class="pill" id="imuPill">YAW <strong id="yawPillText">--°</strong></div>
     </div>
   </header>
+
+  <!-- 电源模式切换反馈 / 无密码 sudo 友好提示条 -->
+  <div class="power-notice" id="powerNotice" role="status">
+    <span id="powerNoticeText"></span>
+    <button class="power-notice-close" id="btnClosePowerNotice" type="button">关闭</button>
+  </div>
 
   <!-- 断连 / 切后台 / 急停自动保护横幅 -->
   <div class="safety-banner" id="safetyBanner" role="alert">
@@ -1153,6 +1237,14 @@
   var btnModeYolo = document.getElementById("btnModeYolo");
   var btnModeStopAll = document.getElementById("btnModeStopAll");
 
+  var powerPill = document.getElementById("powerPill");
+  var powerText = document.getElementById("powerText");
+  var btnPowerEco = document.getElementById("btnPowerEco");
+  var btnPowerPerf = document.getElementById("btnPowerPerf");
+  var powerNotice = document.getElementById("powerNotice");
+  var powerNoticeText = document.getElementById("powerNoticeText");
+  var btnClosePowerNotice = document.getElementById("btnClosePowerNotice");
+
   var radarCanvas = document.getElementById("radarCanvas");
   var radarCtx = radarCanvas.getContext("2d");
   var radarStatus = document.getElementById("radarStatus");
@@ -1232,6 +1324,7 @@
   var videoRetryTimer = null;
   var videoRetryLeft = 0;
   var aiBusy = false;
+  var powerBusy = false;
   var pixarRunning = false;
   var aiModesState = {
     depth_colormap: { running: false },
@@ -2042,6 +2135,95 @@
     });
   }
 
+  // 电源模式只读查询与白名单切换（5W 省电 / 10W 满血）
+  function showPowerNotice(text, level) {
+    powerNoticeText.textContent = text;
+    powerNotice.className = "power-notice show " + (level || "");
+  }
+
+  function hidePowerNotice() {
+    powerNotice.className = "power-notice";
+  }
+
+  function setPowerBusy(busy) {
+    powerBusy = busy;
+    btnPowerEco.disabled = busy;
+    btnPowerPerf.disabled = busy;
+  }
+
+  function renderPowerStatus(data) {
+    if (!data || !data.ok) {
+      powerPill.className = "pill";
+      powerText.textContent = "--";
+      return;
+    }
+    var pm = data.power_mode || "unknown";
+    var voiceOn = !!data.voice_control_running;
+    var label = "--";
+    if (pm === "eco") {
+      label = voiceOn ? "5W · 语音运行" : "5W 省电";
+      powerPill.className = voiceOn ? "pill warn" : "pill ok";
+    } else if (pm === "perf") {
+      label = voiceOn ? "10W · 语音运行" : "10W MAXN";
+      powerPill.className = "pill warn";
+    } else if (data.nvp_available) {
+      label = data.mode_name || ("M" + data.mode_id);
+      powerPill.className = "pill";
+    } else {
+      label = "未检测";
+      powerPill.className = "pill";
+    }
+    powerText.textContent = label;
+    btnPowerEco.classList.toggle("active", pm === "eco");
+    btnPowerPerf.classList.toggle("active", pm === "perf");
+    btnPowerEco.disabled = powerBusy;
+    btnPowerPerf.disabled = powerBusy;
+  }
+
+  function pollPowerStatus() {
+    if (document.hidden) return;
+    apiRequest("GET", "/api/power/status", null, function (code, data) {
+      if (code === 200 && data && data.ok) {
+        renderPowerStatus(data);
+      } else {
+        powerPill.className = "pill";
+        powerText.textContent = "OFF";
+      }
+    });
+  }
+
+  function handlePowerModeSwitch(targetMode) {
+    if (powerBusy) return;
+    if (targetMode !== "eco" && targetMode !== "perf") return;
+    var hint = (targetMode === "eco") ? "5W 省电（并停止语音空转）" : "10W 满血 MAXN";
+    setPowerBusy(true);
+    showPowerNotice("正在切换电源模式至「" + hint + "」…", "");
+    apiRequest("POST", "/api/power/mode", { mode: targetMode }, function (code, resp) {
+      setPowerBusy(false);
+      if (resp && resp.status) {
+        renderPowerStatus(resp.status);
+      }
+      if (code === 200 && resp && resp.ok) {
+        var okMsg = resp.message || ("已切换至 " + hint);
+        showPowerNotice(okMsg, "ok");
+        setLog(okMsg);
+      } else if (code === 403 || (resp && resp.sudo_required)) {
+        var permMsg = (resp && resp.error) ? resp.error : "未配置无密码 sudo，无法自动切换功耗档位。";
+        showPowerNotice("⚠ " + permMsg, "warn");
+        setLog("【电源模式权限提示】" + permMsg);
+      } else {
+        var errMsg = (resp && resp.error) ? resp.error : ("切换电源模式失败 (HTTP " + code + ")");
+        showPowerNotice(errMsg, "err");
+        setLog("【电源模式切换失败】" + errMsg);
+        pollPowerStatus();
+      }
+    });
+  }
+
+  btnPowerEco.addEventListener("click", function () { handlePowerModeSwitch("eco"); });
+  btnPowerPerf.addEventListener("click", function () { handlePowerModeSwitch("perf"); });
+  btnClosePowerNotice.addEventListener("click", hidePowerNotice);
+
   function setAiBusy(busy) {
     aiBusy = busy;
     btnModeDepth.disabled = busy;
@@ -2326,6 +2508,7 @@
       triggerSafetyStop("页面切至后台：已自动触发 0 速急停保护。", true);
     } else {
       pollAiStatus();
+      pollPowerStatus();
     }
   });
   window.addEventListener("pagehide", function () {
@@ -2469,7 +2652,9 @@
   loadVideo(false, 0);
   connectWs();
   pollAiStatus();
+  pollPowerStatus();
   setInterval(pollAiStatus, 3000);
+  setInterval(pollPowerStatus, 5000);
   requestAnimationFrame(renderLoop);
 })();
 </script>

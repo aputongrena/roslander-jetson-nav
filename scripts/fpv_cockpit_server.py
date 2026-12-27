@@ -8,6 +8,8 @@
   - GET  /api/mode/status  只读查询 5号/6号/depth_colormap 状态与 MemAvailable
   - POST /api/mode/start   白名单启动（强制互斥、内存 >= 600 MB 检查）
   - POST /api/mode/stop    停止前连续发 3 帧零速刹车，再优雅终止子进程组
+  - GET  /api/power/status 只读查询 nvpmodel 档位与 voice_control 运行状态
+  - POST /api/power/mode   白名单切换电源模式（eco: 5W+停语音空转 / perf: 10W MAXN）
 
 安全原则：
   - 绝不使用 shell=True，绝不把用户输入拼接到任何命令中；
@@ -17,6 +19,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import signal
 import socketserver
 import subprocess
@@ -105,6 +108,30 @@ MODE_SPECS = {
 VALID_START_MODES = tuple(sorted(MODE_SPECS.keys()))
 VALID_STOP_MODES = VALID_START_MODES + ("all",)
 
+# 电源模式白名单常量：绝不接受用户输入拼接，仅查表调用固定参数列表
+_NVPMODEL_BIN = "/usr/sbin/nvpmodel"
+_SUDO_BIN = "/usr/bin/sudo"
+_PKILL_BIN = "/usr/bin/pkill"
+_NVPMODEL_QUERY_CMD = [_NVPMODEL_BIN, "-q"]
+_PKILL_VOICE_CMD = [_PKILL_BIN, "-x", "voice_control"]
+_POWER_CMD_TIMEOUT_SEC = 6.0
+
+POWER_SPECS = {
+    "eco": {
+        "mode_id": 1,
+        "label": "5W 省电",
+        "nvp_cmd": [_SUDO_BIN, "-n", _NVPMODEL_BIN, "-m", "1"],
+        "stop_voice": True,
+    },
+    "perf": {
+        "mode_id": 0,
+        "label": "10W 满血",
+        "nvp_cmd": [_SUDO_BIN, "-n", _NVPMODEL_BIN, "-m", "0"],
+        "stop_voice": False,
+    },
+}
+VALID_POWER_MODES = ("eco", "perf")
+
 # 固定常量零速刹车指令：向 /cmd_vel 连续发布 3 帧全零 geometry_msgs/Twist
 _ZERO_BRAKE_PY2 = (
     "import time, rospy; "
@@ -182,6 +209,109 @@ def scan_proc_for_modes(proc_root="/proc", self_pid=None):
                     found[mode].append(pid)
                     break
     return found
+
+
+def parse_nvpmodel_status(output_text):
+    """解析 `nvpmodel -q` 输出，提取档位 ID、名称与归一化模式。
+
+    注意：非 sudo 执行时 Jetson 可能会附加 NVPM ERROR（读取 emc_iso_cap 权限不足），
+    但只要输出中包含 `NV Power Mode:` 行即可安全提取当前档位。
+    """
+    result = {
+        "nvp_available": False,
+        "mode_id": None,
+        "mode_name": None,
+        "power_mode": "unknown",
+        "power_label": "未知",
+    }
+    if not output_text:
+        return result
+
+    lines = output_text.splitlines()
+    for idx, line in enumerate(lines):
+        match = re.search(r"NV\s+Power\s+Mode:\s*(.+)", line, re.IGNORECASE)
+        if not match:
+            continue
+        mode_name = match.group(1).strip()
+        mode_id = None
+        for nxt in lines[idx + 1:]:
+            stripped = nxt.strip()
+            if stripped.isdigit():
+                mode_id = int(stripped)
+                break
+        upper_name = mode_name.upper()
+        if mode_id == 1 or "5W" in upper_name:
+            power_mode = "eco"
+            power_label = "5W 省电"
+        elif mode_id == 0 or "MAXN" in upper_name or "10W" in upper_name:
+            power_mode = "perf"
+            power_label = "10W 满血"
+        else:
+            power_mode = "unknown"
+            power_label = mode_name or "未知"
+        result.update({
+            "nvp_available": True,
+            "mode_id": mode_id,
+            "mode_name": mode_name,
+            "power_mode": power_mode,
+            "power_label": power_label,
+        })
+        return result
+    return result
+
+
+def scan_proc_for_voice_control(proc_root="/proc", self_pid=None):
+    """精确按进程名（comm）扫描 /proc，匹配语义与 `pkill -x voice_control` 一致。"""
+    pids = []
+    if not os.path.isdir(proc_root):
+        return pids
+    my_pid = os.getpid() if self_pid is None else self_pid
+    for entry in os.listdir(proc_root):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        if pid == my_pid:
+            continue
+        comm_path = os.path.join(proc_root, entry, "comm")
+        try:
+            with open(comm_path, "r", encoding="utf-8", errors="ignore") as fh:
+                comm = fh.read(128).strip()
+        except OSError:
+            continue
+        if comm == "voice_control":
+            pids.append(pid)
+    return pids
+
+
+def _default_run_cmd(cmd, timeout_sec=_POWER_CMD_TIMEOUT_SEC):
+    """以 shell=False 执行白名单只读/功耗命令，兼容 Python 3.6.9。"""
+    proc = subprocess.run(
+        list(cmd),
+        shell=False,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+        timeout=timeout_sec,
+    )
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def _is_sudo_permission_error(rc, combined_output):
+    """判断是否因未配置无密码 sudo 或权限不足导致切换失败。"""
+    if rc == 0:
+        return False
+    low = (combined_output or "").lower()
+    markers = (
+        "password is required",
+        "no tty present",
+        "not allowed to execute",
+        "not in the sudoers",
+        "permission denied",
+        "sudo:",
+        "authentication is required",
+    )
+    return any(m in low for m in markers)
 
 
 def send_zero_vel_triple(frames=ZERO_BRAKE_FRAMES, timeout_sec=3.0):
@@ -570,13 +700,163 @@ class ModeManager(object):
         self.stop_mode("all", include_external=False)
 
 
+class PowerManager(object):
+    """线程安全的 Jetson 功耗档位与 voice_control 清理管理器（白名单防注入）。"""
+
+    def __init__(self, run_cmd_fn=None, voice_scanner=None):
+        self._lock = threading.Lock()
+        self._run_cmd_fn = run_cmd_fn or _default_run_cmd
+        self._voice_scanner = voice_scanner or scan_proc_for_voice_control
+
+    def _query_status_locked(self):
+        voice_pids = list(self._voice_scanner() or [])
+        status = {
+            "ok": True,
+            "nvp_available": False,
+            "mode_id": None,
+            "mode_name": None,
+            "power_mode": "unknown",
+            "power_label": "未知",
+            "voice_control_running": len(voice_pids) > 0,
+            "voice_control_pids": voice_pids,
+            "query_error": None,
+            "timestamp": round(time.time(), 2),
+        }
+        try:
+            rc, out, err = self._run_cmd_fn(list(_NVPMODEL_QUERY_CMD), _POWER_CMD_TIMEOUT_SEC)
+        except FileNotFoundError:
+            status["query_error"] = "未检测到 nvpmodel 工具（仅 Jetson 设备支持）"
+            return status
+        except subprocess.TimeoutExpired:
+            status["query_error"] = "读取 nvpmodel 状态超时"
+            return status
+        except OSError as exc:
+            status["query_error"] = "读取 nvpmodel 失败：%s" % str(exc)
+            return status
+
+        parsed = parse_nvpmodel_status((out or "") + "\n" + (err or ""))
+        status.update(parsed)
+        if not parsed["nvp_available"]:
+            if rc != 0:
+                status["query_error"] = "nvpmodel 查询失败（返回码 %s）" % rc
+            else:
+                status["query_error"] = "未能从 nvpmodel 输出解析当前功耗档位"
+        return status
+
+    def get_status(self):
+        """只读查询当前 nvpmodel 档位与 voice_control 是否在运行。"""
+        with self._lock:
+            return self._query_status_locked()
+
+    def _stop_voice_control_locked(self):
+        """精确结束 voice_control 进程（绝不使用 pkill -f，不动底盘主控）。"""
+        try:
+            rc, out, err = self._run_cmd_fn(list(_PKILL_VOICE_CMD), _POWER_CMD_TIMEOUT_SEC)
+        except FileNotFoundError:
+            return False, "未找到 pkill 命令，未能清理 voice_control。"
+        except subprocess.TimeoutExpired:
+            return False, "清理 voice_control 超时。"
+        except OSError as exc:
+            return False, "清理 voice_control 失败：%s" % str(exc)
+
+        if rc == 0:
+            return True, "已结束空转的 voice_control 进程。"
+        if rc == 1:
+            return False, "voice_control 当前未运行，无需清理。"
+        detail = ((err or "") + " " + (out or "")).strip()
+        if _is_sudo_permission_error(rc, detail):
+            return False, "权限不足，未能结束 voice_control（可手动执行 pkill -x voice_control）。"
+        return False, "清理 voice_control 返回异常码 %s。" % rc
+
+    def set_mode(self, mode):
+        """仅允许 eco / perf 两种模式切换，无密码 sudo 缺失时返回友好降级提示。"""
+        if not isinstance(mode, str) or mode not in POWER_SPECS:
+            return 400, {
+                "ok": False,
+                "error": "非法电源模式参数：仅允许 eco / perf。",
+            }
+
+        spec = POWER_SPECS[mode]
+        manual_cmd = "sudo nvpmodel -m %d" % spec["mode_id"]
+
+        with self._lock:
+            nvp_ok = False
+            http_code = 200
+            err_msg = None
+            sudo_required = False
+
+            try:
+                rc, out, err = self._run_cmd_fn(list(spec["nvp_cmd"]), _POWER_CMD_TIMEOUT_SEC)
+                combined = ((err or "") + "\n" + (out or "")).strip()
+                if rc == 0:
+                    nvp_ok = True
+                elif _is_sudo_permission_error(rc, combined):
+                    http_code = 403
+                    sudo_required = True
+                    err_msg = (
+                        "未配置无密码 sudo 权限，无法自动切换至「%s」。"
+                        "请通过 SSH 手动执行：%s"
+                    ) % (spec["label"], manual_cmd)
+                else:
+                    http_code = 500
+                    brief = combined.splitlines()[0][:120] if combined else ("返回码 %s" % rc)
+                    err_msg = "切换「%s」失败：%s" % (spec["label"], brief)
+            except FileNotFoundError:
+                http_code = 503
+                err_msg = "未检测到 sudo 或 nvpmodel 工具（仅 Jetson 设备支持自动切换）。"
+            except subprocess.TimeoutExpired:
+                http_code = 504
+                err_msg = "切换「%s」超时，请稍后重试。" % spec["label"]
+            except OSError as exc:
+                http_code = 500
+                err_msg = "切换「%s」异常：%s" % (spec["label"], str(exc))
+
+            voice_stopped = False
+            voice_note = None
+            if spec["stop_voice"]:
+                voice_stopped, voice_note = self._stop_voice_control_locked()
+
+            latest = self._query_status_locked()
+            if nvp_ok:
+                msg = "已切换至「%s」（nvpmodel -m %d）。" % (spec["label"], spec["mode_id"])
+                if voice_note:
+                    msg = msg + " " + voice_note
+                return 200, {
+                    "ok": True,
+                    "mode": mode,
+                    "mode_id": spec["mode_id"],
+                    "power_label": spec["label"],
+                    "voice_stopped": voice_stopped,
+                    "voice_note": voice_note,
+                    "sudo_required": False,
+                    "message": msg,
+                    "status": latest,
+                }
+
+            if voice_note:
+                err_msg = err_msg + "（" + voice_note + "）"
+            return http_code, {
+                "ok": False,
+                "mode": mode,
+                "mode_id": spec["mode_id"],
+                "power_label": spec["label"],
+                "voice_stopped": voice_stopped,
+                "voice_note": voice_note,
+                "sudo_required": sudo_required,
+                "manual_cmd": manual_cmd if sudo_required else None,
+                "error": err_msg,
+                "status": latest,
+            }
+
+
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
 
-def make_handler(web_dir, manager):
-    """构造绑定静态目录与 ModeManager 的 HTTP 请求处理器类。"""
+def make_handler(web_dir, manager, power_manager=None):
+    """构造绑定静态目录、ModeManager 与 PowerManager 的 HTTP 请求处理器类。"""
+    pwr = power_manager if power_manager is not None else PowerManager()
 
     class CockpitHandler(BaseHTTPRequestHandler):
         server_version = "ROSLanderFPV/2.1"
@@ -584,7 +864,7 @@ def make_handler(web_dir, manager):
         def log_message(self, fmt, *args):
             # 仅记录 API 操作与异常，避免轮询刷爆日志
             path = getattr(self, "path", "")
-            if path.startswith("/api/mode/status"):
+            if path.startswith("/api/mode/status") or path.startswith("/api/power/status"):
                 return
             sys.stderr.write("[FPV 2.1] %s - %s\n" % (self.address_string(), fmt % args))
 
@@ -628,6 +908,9 @@ def make_handler(web_dir, manager):
             if path == "/api/mode/status":
                 self._send_json(200, manager.get_status())
                 return
+            if path == "/api/power/status":
+                self._send_json(200, pwr.get_status())
+                return
             if path.startswith("/api/"):
                 self._send_json(404, {"ok": False, "error": "未知 API 接口"})
                 return
@@ -663,7 +946,7 @@ def make_handler(web_dir, manager):
         def do_POST(self):
             parsed = urlparse(self.path)
             path = parsed.path
-            if path not in ("/api/mode/start", "/api/mode/stop"):
+            if path not in ("/api/mode/start", "/api/mode/stop", "/api/power/mode"):
                 self._send_json(404, {"ok": False, "error": "未知 API 接口"})
                 return
 
@@ -675,8 +958,10 @@ def make_handler(web_dir, manager):
             mode = data.get("mode")
             if path == "/api/mode/start":
                 code, resp = manager.start_mode(mode)
-            else:
+            elif path == "/api/mode/stop":
                 code, resp = manager.stop_mode(mode)
+            else:
+                code, resp = pwr.set_mode(mode)
             self._send_json(code, resp)
 
     return CockpitHandler
@@ -695,7 +980,8 @@ def main(argv=None):
         return 1
 
     manager = ModeManager()
-    handler_cls = make_handler(web_dir, manager)
+    power_manager = PowerManager()
+    handler_cls = make_handler(web_dir, manager, power_manager)
     server = ThreadingHTTPServer((args.host, int(args.port)), handler_cls)
 
     stop_event = {"done": False}
