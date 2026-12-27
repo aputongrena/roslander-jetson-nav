@@ -7,17 +7,21 @@
 [English](README.md) | [简体中文](README_CN.md)
 
 [![CI](https://github.com/aputongrena/roslander-jetson-nav/actions/workflows/ci.yml/badge.svg)](https://github.com/aputongrena/roslander-jetson-nav/actions/workflows/ci.yml)
+[![Portfolio](https://img.shields.io/badge/Portfolio-aputongrena.github.io-10B981)](https://aputongrena.github.io/)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Nav_Lab-0EA5E9)](https://aputongrena.github.io/demos/nav-lab/)
 ![Platform Jetson Nano](https://img.shields.io/badge/Platform-Jetson_Nano_(4GB)-76B900?logo=nvidia&logoColor=white)
 ![ROS Melodic](https://img.shields.io/badge/ROS-Melodic_(Ubuntu_18.04)-22314E?logo=ros&logoColor=white)
 ![Python 2.7 / 3.6](https://img.shields.io/badge/Python-2.7_%7C_3.6-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-42_passed_(offline)-2EA043)
+![Tests](https://img.shields.io/badge/pytest-49_passed_(offline)-2EA043)
 ![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 </div>
 
 面向 Hiwonder ROSLander 麦轮实机的**独立隔离升级包（`roslander_upgrade`）**，所有自定义代码均部署于 `/home/ubuntu/custom_ws/src/roslander_upgrade`，**绝不修改原厂 `~/ros_ws/src`**。
 
-本仓库整合了 **8 大桌面功能模块 + 1 个纯只读一键硬件自检工具 + 1 个 5 Hz 轻量深度热力图节点**、**纯离线零外链 FPV 网页驾驶舱 2.1 赛博版（`8889` 端口，内置 `fpv_cockpit_server.py` 安全模式控制 API）**、逐模块 **安全审计报告**（[`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)）、**2m 直线开环 vs IMU 闭环实测对比数据**，以及可完全脱离 Jetson / ROS 离线运行的 **`pytest` 单元测试（42 条）与 GitHub Actions CI**。
+本仓库整合了 **8 大桌面功能模块 + 1 个纯只读一键硬件自检工具 + 1 个 5 Hz 轻量深度热力图节点**、**纯离线零外链 FPV 网页驾驶舱 2.1 赛博版（`8889` 端口，内置 `fpv_cockpit_server.py` 安全模式控制 API）**、逐模块 **安全审计报告**（[`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)）、**2m 直线开环 vs IMU 闭环实测对比数据**，以及可完全脱离 Jetson / ROS 离线运行的 **`pytest` 单元测试（49 条）与 GitHub Actions CI**。
+
+> **在线演示：** 访问 [个人作品集主页](https://aputongrena.github.io/) 或在线体验配套的 [6 算法路径规划实验室](https://aputongrena.github.io/demos/nav-lab/)（FPV 网页驾驶舱需在 Jetson Nano 实机 `:8889` 端口离线运行）。
 
 ---
 
@@ -176,7 +180,7 @@ flowchart LR
 python -m pytest -v tests/
 ```
 
-共 **42 项**离线测试（通过 AST 提取真实算法逻辑，耗时 `< 1.1 s`），覆盖 `±π` 雷达扇区过滤、PD 航向保持与防撞滞回、`/scan` 超时 Fail-Safe 与丢目标即停、舵机协议与 ID 6 底层拦截、`hardware_self_check.py` 纯只读 AST 断言、`fpv_cockpit_server.py` 白名单/互斥/600 MB 内存守卫 API、`depth_colormap_node.py` 归一化与限频逻辑，以及 `fpv_cockpit.html` 零外链 / ES5 兼容校验。每次 push/PR 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 自动执行。
+共 **49 项**离线测试（通过 AST 提取真实算法逻辑，耗时 `< 1.1 s`），覆盖 `±π` 雷达扇区过滤、PD 航向保持与防撞滞回、`/scan` 超时 Fail-Safe 与丢目标即停、舵机协议与 ID 6 底层拦截、皮克斯机械臂三段招手状态机、`hardware_self_check.py` 纯只读 AST 断言、`fpv_cockpit_server.py` 白名单/互斥/600 MB 内存守卫 API、`depth_colormap_node.py` 归一化与限频逻辑，以及 `fpv_cockpit.html` 零外链 / ES5 兼容校验。每次 push/PR 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 自动执行。
 
 ### 2. 实机部署指南（仅操作 `custom_ws`）
 

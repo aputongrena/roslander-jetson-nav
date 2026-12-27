@@ -7,17 +7,21 @@
 [English](README.md) | [简体中文](README_CN.md)
 
 [![CI](https://github.com/aputongrena/roslander-jetson-nav/actions/workflows/ci.yml/badge.svg)](https://github.com/aputongrena/roslander-jetson-nav/actions/workflows/ci.yml)
+[![Portfolio](https://img.shields.io/badge/Portfolio-aputongrena.github.io-10B981)](https://aputongrena.github.io/)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Nav_Lab-0EA5E9)](https://aputongrena.github.io/demos/nav-lab/)
 ![Platform Jetson Nano](https://img.shields.io/badge/Platform-Jetson_Nano_(4GB)-76B900?logo=nvidia&logoColor=white)
 ![ROS Melodic](https://img.shields.io/badge/ROS-Melodic_(Ubuntu_18.04)-22314E?logo=ros&logoColor=white)
 ![Python 2.7 / 3.6](https://img.shields.io/badge/Python-2.7_%7C_3.6-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-42_passed_(offline)-2EA043)
+![Tests](https://img.shields.io/badge/pytest-49_passed_(offline)-2EA043)
 ![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 </div>
 
 An **isolated, zero-factory-modification** real-robot upgrade package (`roslander_upgrade`) deployed under `/home/ubuntu/custom_ws/src/roslander_upgrade` on the Hiwonder ROSLander mecanum robot. The factory `~/ros_ws/src` tree stays **100% untouched**.
 
-This repository bundles **8 functional desktop modules + 1 new read-only hardware self-check + 1 lightweight depth colormap node**, a **zero-CDN offline FPV web cockpit v2.1 (Cyber Edition)** served on port `8889` via a safe multithreaded mode-control API (`fpv_cockpit_server.py`), a line-level **safety audit** ([`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)), **measured 2 m straight-line closed-loop benchmarks**, and an **offline `pytest` suite (42 tests) + GitHub Actions CI**.
+This repository bundles **8 functional desktop modules + 1 new read-only hardware self-check + 1 lightweight depth colormap node**, a **zero-CDN offline FPV web cockpit v2.1 (Cyber Edition)** served on port `8889` via a safe multithreaded mode-control API (`fpv_cockpit_server.py`), a line-level **safety audit** ([`docs/SAFETY_AUDIT.md`](docs/SAFETY_AUDIT.md)), **measured 2 m straight-line closed-loop benchmarks**, and an **offline `pytest` suite (49 tests) + GitHub Actions CI**.
+
+> **Live Web Demos:** Browse the [portfolio page](https://aputongrena.github.io/) and try the companion [6-Algorithm Path Planning Lab](https://aputongrena.github.io/demos/nav-lab/) directly in your browser (the FPV cockpit itself runs offline on the physical Jetson Nano at port `:8889`).
 
 ---
 
@@ -176,7 +180,7 @@ Served as a single offline file ([`web/fpv_cockpit.html`](web/fpv_cockpit.html))
 python -m pytest -v tests/
 ```
 
-All **42 unit & static checks** run via AST extraction in `< 1.1 s` (covering `±π` sector filtering, PD heading hold & obstacle hysteresis, `/scan` staleness fail-safe, servo protocol & ID 6 isolation, read-only AST verification of `hardware_self_check.py`, `fpv_cockpit_server.py` whitelist/mutex/600 MB guard API, `depth_colormap_node.py` normalization & rate-limiting, and zero-CDN/ES5 checks on `web/fpv_cockpit.html`). Verified automatically on every push/PR by [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+All **49 unit & static checks** run via AST extraction in `< 1.1 s` (covering `±π` sector filtering, PD heading hold & obstacle hysteresis, `/scan` staleness fail-safe, servo protocol & ID 6 isolation, Pixar arm 3-stage greet state machine, read-only AST verification of `hardware_self_check.py`, `fpv_cockpit_server.py` whitelist/mutex/600 MB guard API, `depth_colormap_node.py` normalization & rate-limiting, and zero-CDN/ES5 checks on `web/fpv_cockpit.html`). Verified automatically on every push/PR by [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ### 2. Deploy to ROSLander (`roslander_upgrade`)
 
